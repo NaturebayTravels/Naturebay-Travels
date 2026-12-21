@@ -320,29 +320,135 @@ o.value=d[0];o.textContent=d[0];destSelect.appendChild(o);
 }
 document.getElementById("tourType").addEventListener("change",updateDestinations);
 updateDestinations();
-document.getElementById("tripForm").addEventListener("submit",function(e){
-e.preventDefault();
-const v=id=>document.getElementById(id).value.trim();
-const message=
-"NEW TRAVEL ENQUIRY - NATUREBAY TRAVELS\n\n"+
-"Name: "+v("name")+"\n"+
-"Mobile: "+v("phone")+"\n"+
-"Email: "+v("email")+"\n\n"+
-"Tour Type: "+v("tourType")+"\n"+
-"Destination: "+v("destination")+"\n"+
-"Places: "+v("places")+"\n\n"+
-"Adults: "+v("adults")+"\n"+
-"Children: "+v("children")+"\n"+
-"Infants: "+v("infants")+"\n"+
-"Child Ages / Beds: "+v("childDetails")+"\n"+
-"Rooms: "+v("rooms")+"\n"+
-"Room Category: "+v("room")+"\n"+
-"Duration: "+v("duration")+"\n"+
-"Departure: "+v("date")+"\n"+
-"Return: "+v("returnDate")+"\n"+
-"Stay Plan: "+v("stay")+"\n\n"+
-"Requirements: "+v("requirements");
-window.open("https://wa.me/917797292244?text="+encodeURIComponent(message),"_blank");
+
+let enquirySubmitting = false;
+
+document.getElementById("tripForm").addEventListener("submit", async function(e) {
+    e.preventDefault();
+
+    if (enquirySubmitting) return;
+
+    const form = this;
+    if (!form.reportValidity()) return;
+
+    enquirySubmitting = true;
+
+    const button = form.querySelector('button[type="submit"]');
+    const originalText = button.textContent;
+    button.disabled = true;
+    button.textContent = "Saving Enquiry...";
+
+    const v = id => document.getElementById(id).value.trim();
+
+    const payload = {
+        name: v("name"),
+        mobile: v("phone"),
+        email: v("email"),
+        tour_type: v("tourType"),
+        destination: v("destination"),
+        places: v("places"),
+        adults: Number(v("adults") || 0),
+        children: Number(v("children") || 0),
+        infants: Number(v("infants") || 0),
+        child_details: v("childDetails"),
+        rooms: Number(v("rooms") || 1),
+        room_category: v("room"),
+        duration: v("duration"),
+        departure_date: v("date"),
+        return_date: v("returnDate"),
+        stay_plan: v("stay"),
+        requirements: v("requirements")
+    };
+
+    const pendingKey = "naturebay_pending_enquiry";
+    const fingerprint = JSON.stringify(payload);
+
+    let pending = null;
+
+    try {
+        pending = JSON.parse(
+            sessionStorage.getItem(pendingKey) || "null"
+        );
+    } catch (error) {
+        pending = null;
+    }
+
+    if (!pending || pending.fingerprint !== fingerprint || !pending.token) {
+        pending = {
+            fingerprint: fingerprint,
+            token: crypto.randomUUID()
+        };
+
+        sessionStorage.setItem(
+            pendingKey,
+            JSON.stringify(pending)
+        );
+    }
+
+    payload.submission_token = pending.token;
+
+    const message =
+        "NEW TRAVEL ENQUIRY - NATUREBAY TRAVELS\n\n" +
+        "Name: " + v("name") + "\n" +
+        "Mobile: " + v("phone") + "\n" +
+        "Email: " + v("email") + "\n\n" +
+        "Tour Type: " + v("tourType") + "\n" +
+        "Destination: " + v("destination") + "\n" +
+        "Places: " + v("places") + "\n\n" +
+        "Adults: " + v("adults") + "\n" +
+        "Children: " + v("children") + "\n" +
+        "Infants: " + v("infants") + "\n" +
+        "Child Ages / Beds: " + v("childDetails") + "\n" +
+        "Rooms: " + v("rooms") + "\n" +
+        "Room Category: " + v("room") + "\n" +
+        "Duration: " + v("duration") + "\n" +
+        "Departure: " + v("date") + "\n" +
+        "Return: " + v("returnDate") + "\n" +
+        "Stay Plan: " + v("stay") + "\n\n" +
+        "Requirements: " + v("requirements");
+
+    const waUrl =
+        "https://wa.me/917797292244?text=" +
+        encodeURIComponent(message);
+
+    const waWindow = window.open("about:blank", "_blank");
+
+    try {
+        const response = await fetch("/api/enquiry", {
+            method: "POST",
+            headers: {
+                "Content-Type": "application/json"
+            },
+            body: JSON.stringify(payload)
+        });
+
+        const result = await response.json();
+
+        if (!response.ok || !result.success) {
+            throw new Error(result.message || "Database saving failed");
+        }
+sessionStorage.removeItem("naturebay_pending_enquiry");
+        if (waWindow) {
+            waWindow.location.href = waUrl;
+        } else {
+            window.location.href = waUrl;
+        }
+
+    } catch (error) {
+        if (waWindow) waWindow.close();
+
+        console.error("Enquiry Error:", error);
+
+        alert(
+            "Your enquiry could not be saved. " +
+            "Please try again. Your WhatsApp enquiry was not sent."
+        );
+
+    } finally {
+        enquirySubmitting = false;
+        button.disabled = false;
+        button.textContent = originalText;
+    }
 });
 </script>
 </body>
