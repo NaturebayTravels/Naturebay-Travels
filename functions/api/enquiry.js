@@ -53,7 +53,7 @@ export async function onRequestPost(context) {
   } catch (error) {
     return Response.json({
       success: false,
-      message: error.message
+      message: "Unable to save your enquiry. Please try again later."
     }, { status: 500 });
   }
 }
