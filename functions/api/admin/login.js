@@ -214,12 +214,12 @@ export async function onRequestPost(context) {
       }
     );
 
-  } catch (error) {
+    } catch (error) {
     console.error("Admin login error:", error);
 
     return json({
       success: false,
-      message: "Unable to process login."
+      message: "Server Error: " +
+        (error?.name || "UnknownError")
     }, 500);
   }
-}
