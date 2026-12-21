@@ -182,10 +182,3 @@ export async function onRequestGet({ request, env }) {
   }
 }
 
-export async function onRequest({ request }) {
-  if (request.method !== "GET") {
-    return json({
-      error: "Method not allowed"
-    }, 405);
-  }
-}
