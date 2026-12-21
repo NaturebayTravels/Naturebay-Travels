@@ -1,0 +1,533 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#101827">
+  <title>Naturebay Travels | Admin Panel</title>
+
+  <style>
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      font-family: Arial, sans-serif;
+      background: #f3f6fb;
+      color: #182338;
+    }
+
+    button, input { font: inherit; }
+
+    .hidden { display: none !important; }
+
+    .login-wrapper {
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+      background: linear-gradient(135deg,#101827,#173d50);
+    }
+
+    .login-card {
+      background: white;
+      width: 100%;
+      max-width: 410px;
+      padding: 35px 28px;
+      border-radius: 18px;
+      box-shadow: 0 20px 60px #0004;
+    }
+
+    .brand {
+      text-align: center;
+      font-size: 25px;
+      font-weight: 800;
+      color: #153c50;
+      margin-bottom: 8px;
+    }
+
+    .subtitle {
+      text-align: center;
+      color: #718096;
+      margin-bottom: 28px;
+      font-size: 14px;
+    }
+
+    label {
+      display: block;
+      font-size: 13px;
+      font-weight: 700;
+      margin: 17px 0 7px;
+    }
+
+    input {
+      width: 100%;
+      padding: 13px;
+      border: 1px solid #d8e0eb;
+      border-radius: 9px;
+      outline: none;
+    }
+
+    input:focus {
+      border-color: #1685a7;
+      box-shadow: 0 0 0 3px #1685a71c;
+    }
+
+    button {
+      cursor: pointer;
+      border: 0;
+      border-radius: 9px;
+      padding: 12px 18px;
+      font-weight: 700;
+    }
+
+    .primary {
+      background: #087f9e;
+      color: white;
+      width: 100%;
+      margin-top: 22px;
+    }
+
+    button:disabled {
+      opacity: .6;
+      cursor: not-allowed;
+    }
+
+    .message {
+      font-size: 13px;
+      margin-top: 15px;
+      text-align: center;
+      color: #d13b3b;
+    }
+
+    .dashboard-header {
+      background: #101827;
+      color: white;
+      padding: 17px 22px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .dashboard-header strong { font-size: 19px; }
+
+    .logout {
+      background: #e34c4c;
+      color: white;
+    }
+
+    .container {
+      max-width: 1200px;
+      margin: auto;
+      padding: 25px 18px;
+    }
+
+    .welcome {
+      font-size: 23px;
+      font-weight: 800;
+      margin-bottom: 20px;
+    }
+
+    .stats {
+      display: grid;
+      grid-template-columns: repeat(auto-fit,minmax(180px,1fr));
+      gap: 15px;
+    }
+
+    .stat-card {
+      background: white;
+      padding: 22px;
+      border-radius: 13px;
+      box-shadow: 0 3px 15px #172b4d0a;
+    }
+
+    .stat-card span {
+      color: #718096;
+      font-size: 13px;
+    }
+
+    .stat-card h2 {
+      margin: 10px 0 0;
+      font-size: 28px;
+    }
+
+    .section {
+      background: white;
+      margin-top: 22px;
+      padding: 20px;
+      border-radius: 13px;
+      box-shadow: 0 3px 15px #172b4d0a;
+    }
+
+    .section h3 { margin-top: 0; }
+
+    .table-wrap { overflow-x: auto; }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      min-width: 650px;
+    }
+
+    th, td {
+      text-align: left;
+      padding: 13px;
+      border-bottom: 1px solid #edf0f5;
+      font-size: 13px;
+    }
+
+    th {
+      background: #f7f9fc;
+      color: #536176;
+    }
+
+    .secondary {
+      background: #e9f3f7;
+      color: #087f9e;
+    }
+
+    .notice {
+      padding: 14px;
+      background: #fff8e7;
+      color: #805d13;
+      border-radius: 9px;
+      font-size: 13px;
+      line-height: 1.6;
+    }
+
+    @media(max-width:600px) {
+      .dashboard-header { padding: 15px; }
+      .dashboard-header strong { font-size: 15px; }
+      .container { padding: 18px 12px; }
+      .login-card { padding: 28px 20px; }
+    }
+  </style>
+</head>
+
+<body>
+
+  <!-- LOGIN PAGE -->
+  <section id="loginPage" class="login-wrapper">
+    <div class="login-card">
+      <div class="brand">NATUREBAY</div>
+      <div class="subtitle">Travels | Secure Admin Portal</div>
+
+      <form id="loginForm">
+        <label for="email">Admin Email</label>
+        <input
+          type="email"
+          id="email"
+          autocomplete="username"
+          placeholder="Enter admin email"
+          required
+        >
+
+        <label for="password">Password</label>
+        <input
+          type="password"
+          id="password"
+          autocomplete="current-password"
+          placeholder="Enter password"
+          required
+        >
+
+        <button class="primary" id="loginButton" type="submit">
+          Secure Login
+        </button>
+
+        <div id="loginMessage" class="message" role="alert"></div>
+      </form>
+    </div>
+  </section>
+
+  <!-- ADMIN DASHBOARD -->
+  <section id="dashboardPage" class="hidden">
+
+    <header class="dashboard-header">
+      <strong>Naturebay Travels | Admin</strong>
+      <button class="logout" id="logoutButton">
+        Logout
+      </button>
+    </header>
+
+    <main class="container">
+
+      <div class="welcome">Admin Dashboard</div>
+
+      <div class="stats">
+        <div class="stat-card">
+          <span>Total Enquiries</span>
+          <h2 id="totalCount">—</h2>
+        </div>
+
+        <div class="stat-card">
+          <span>New Enquiries</span>
+          <h2 id="newCount">—</h2>
+        </div>
+
+        <div class="stat-card">
+          <span>Confirmed</span>
+          <h2 id="confirmedCount">—</h2>
+        </div>
+
+        <div class="stat-card">
+          <span>Pending</span>
+          <h2 id="pendingCount">—</h2>
+        </div>
+      </div>
+
+      <section class="section">
+        <h3>Enquiry Management</h3>
+
+        <div id="apiNotice" class="notice">
+          Enquiry management API setup is pending.
+          The secure login and session system will be checked separately.
+        </div>
+
+        <div style="margin:16px 0">
+          <button class="secondary" id="refreshButton">
+            Refresh Enquiries
+          </button>
+        </div>
+
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>ID</th>
+                <th>Customer</th>
+                <th>Mobile</th>
+                <th>Destination</th>
+                <th>Departure</th>
+                <th>Status</th>
+              </tr>
+            </thead>
+
+            <tbody id="enquiryTable">
+              <tr>
+                <td colspan="6">Enquiry API not connected yet.</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="section">
+        <h3>System Status</h3>
+        <p id="sessionStatus">Checking admin session...</p>
+      </section>
+
+    </main>
+  </section>
+
+  <script>
+    "use strict";
+
+    const API = {
+      login: "/api/admin/login",
+      session: "/api/admin/session",
+      logout: "/api/admin/logout",
+      enquiries: "/api/admin/enquiries"
+    };
+
+    const $ = id => document.getElementById(id);
+
+    async function request(url, options = {}) {
+      const response = await fetch(url, {
+        credentials: "same-origin",
+        cache: "no-store",
+        ...options,
+        headers: {
+          ...(options.body ? {
+            "Content-Type": "application/json"
+          } : {}),
+          ...options.headers
+        }
+      });
+
+      let data;
+
+      try {
+        data = await response.json();
+      } catch {
+        throw new Error("Invalid server response.");
+      }
+
+      if (!response.ok) {
+        throw new Error(data.message || "Request failed.");
+      }
+
+      return data;
+    }
+
+    function showLogin(message = "") {
+      $("dashboardPage").classList.add("hidden");
+      $("loginPage").classList.remove("hidden");
+      $("loginMessage").textContent = message;
+      $("password").value = "";
+    }
+
+    function showDashboard() {
+      $("loginPage").classList.add("hidden");
+      $("dashboardPage").classList.remove("hidden");
+      $("sessionStatus").textContent = "Authenticated";
+      loadEnquiries();
+    }
+
+    async function checkSession() {
+      try {
+        const result = await request(API.session);
+
+        if (result.authenticated === true) {
+          showDashboard();
+        } else {
+          showLogin();
+        }
+      } catch {
+        showLogin("Unable to verify session. Please try again.");
+      }
+    }
+
+    $("loginForm").addEventListener("submit", async event => {
+      event.preventDefault();
+
+      const button = $("loginButton");
+      const message = $("loginMessage");
+
+      button.disabled = true;
+      button.textContent = "Verifying...";
+      message.textContent = "";
+
+      try {
+        const result = await request(API.login, {
+          method: "POST",
+          body: JSON.stringify({
+            email: $("email").value.trim(),
+            password: $("password").value
+          })
+        });
+
+        if (result.success !== true) {
+          throw new Error(result.message || "Login failed.");
+        }
+
+        await checkSession();
+
+      } catch (error) {
+        message.textContent = error.message;
+      } finally {
+        button.disabled = false;
+        button.textContent = "Secure Login";
+      }
+    });
+
+    $("logoutButton").addEventListener("click", async () => {
+      const button = $("logoutButton");
+      button.disabled = true;
+
+      try {
+        await request(API.logout, {
+          method: "POST"
+        });
+
+        showLogin("You have been logged out.");
+      } catch (error) {
+        $("sessionStatus").textContent =
+          "Logout failed: " + error.message;
+      } finally {
+        button.disabled = false;
+      }
+    });
+
+    async function loadEnquiries() {
+      const notice = $("apiNotice");
+      const table = $("enquiryTable");
+
+      notice.textContent = "Loading enquiries...";
+      table.innerHTML = `
+        <tr><td colspan="6">Loading...</td></tr>
+      `;
+
+      try {
+        const result = await request(API.enquiries);
+
+        const enquiries = Array.isArray(result)
+          ? result
+          : result.enquiries;
+
+        if (!Array.isArray(enquiries)) {
+          throw new Error("Invalid enquiry API response.");
+        }
+
+        const count = enquiries.length;
+        const newItems = enquiries.filter(
+          item => item.status === "New"
+        ).length;
+
+        const confirmed = enquiries.filter(
+          item => item.status === "Confirmed"
+        ).length;
+
+        const pending = enquiries.filter(
+          item => item.status === "Pending"
+        ).length;
+
+        $("totalCount").textContent = count;
+        $("newCount").textContent = newItems;
+        $("confirmedCount").textContent = confirmed;
+        $("pendingCount").textContent = pending;
+
+        table.innerHTML = "";
+
+        if (!count) {
+          table.innerHTML = `
+            <tr><td colspan="6">No enquiries found.</td></tr>
+          `;
+        }
+
+        enquiries.forEach(item => {
+          const row = document.createElement("tr");
+
+          [
+            item.id,
+            item.customer_name,
+            item.mobile,
+            item.destination,
+            item.departure_date,
+            item.status
+          ].forEach(value => {
+            const cell = document.createElement("td");
+            cell.textContent = value ?? "—";
+            row.appendChild(cell);
+          });
+
+          table.appendChild(row);
+        });
+
+        notice.textContent = "Enquiries loaded successfully.";
+
+      } catch (error) {
+        notice.textContent =
+          "Enquiry API is not ready or unavailable: " +
+          error.message;
+
+        table.innerHTML = `
+          <tr>
+            <td colspan="6">Enquiry data unavailable.</td>
+          </tr>
+        `;
+      }
+    }
+
+    $("refreshButton").addEventListener(
+      "click",
+      loadEnquiries
+    );
+
+    checkSession();
+  </script>
+
+</body>
+</html>
