@@ -2,7 +2,9 @@
 const json = (data, status = 200) =>
   Response.json(data, {
     status,
-    headers: { "Cache-Control": "no-store" }
+    headers: {
+      "Cache-Control": "no-store"
+    }
   });
 
 const COOKIE_NAME = "__Host-nbt_admin_session";
@@ -11,7 +13,10 @@ const encoder = new TextEncoder();
 
 function base64url(bytes) {
   let binary = "";
-  for (const byte of bytes) binary += String.fromCharCode(byte);
+
+  for (const byte of bytes) {
+    binary += String.fromCharCode(byte);
+  }
 
   return btoa(binary)
     .replace(/\+/g, "-")
@@ -48,7 +53,9 @@ async function passwordHash(password, secret) {
 }
 
 function constantTimeEqual(a, b) {
-  if (a.length !== b.length) return false;
+  if (a.length !== b.length) {
+    return false;
+  }
 
   let difference = 0;
 
@@ -63,7 +70,10 @@ async function signSession(payload, secret) {
   const key = await crypto.subtle.importKey(
     "raw",
     encoder.encode(secret),
-    { name: "HMAC", hash: "SHA-256" },
+    {
+      name: "HMAC",
+      hash: "SHA-256"
+    },
     false,
     ["sign"]
   );
@@ -78,8 +88,11 @@ async function signSession(payload, secret) {
     encoder.encode(data)
   );
 
-  return data + "." +
-    base64url(new Uint8Array(signature));
+  return (
+    data +
+    "." +
+    base64url(new Uint8Array(signature))
+  );
 }
 
 export async function onRequestPost(context) {
@@ -89,15 +102,28 @@ export async function onRequestPost(context) {
 
     const origin = request.headers.get("Origin");
 
-    if (!origin || origin !== new URL(request.url).origin) {
-      return json({ success: false, message: "Invalid request origin." }, 403);
+    if (
+      !origin ||
+      origin !== new URL(request.url).origin
+    ) {
+      return json({
+        success: false,
+        message: "Invalid request origin."
+      }, 403);
     }
 
+    const contentType =
+      request.headers.get("Content-Type") || "";
+
     if (
-      !request.headers.get("Content-Type")
-        ?.toLowerCase().startsWith("application/json")
+      !contentType
+        .toLowerCase()
+        .startsWith("application/json")
     ) {
-      return json({ success: false, message: "Invalid request format." }, 415);
+      return json({
+        success: false,
+        message: "Invalid request format."
+      }, 415);
     }
 
     const contentLength = Number(
@@ -105,13 +131,19 @@ export async function onRequestPost(context) {
     );
 
     if (contentLength > 4096) {
-      return json({ success: false, message: "Request too large." }, 413);
+      return json({
+        success: false,
+        message: "Request too large."
+      }, 413);
     }
 
     const body = await request.text();
 
     if (encoder.encode(body).length > 4096) {
-      return json({ success: false, message: "Request too large." }, 413);
+      return json({
+        success: false,
+        message: "Request too large."
+      }, 413);
     }
 
     let data;
@@ -119,7 +151,10 @@ export async function onRequestPost(context) {
     try {
       data = JSON.parse(body);
     } catch {
-      return json({ success: false, message: "Invalid request data." }, 400);
+      return json({
+        success: false,
+        message: "Invalid request data."
+      }, 400);
     }
 
     if (
@@ -129,7 +164,10 @@ export async function onRequestPost(context) {
       typeof data.email !== "string" ||
       typeof data.password !== "string"
     ) {
-      return json({ success: false, message: "Invalid login details." }, 400);
+      return json({
+        success: false,
+        message: "Invalid login details."
+      }, 400);
     }
 
     const adminEmail = env.ADMIN_EMAIL;
@@ -137,12 +175,16 @@ export async function onRequestPost(context) {
     const sessionSecret = env.ADMIN_SESSION_SECRET;
 
     if (
-      !adminEmail ||
+      typeof adminEmail !== "string" ||
+      typeof adminPassword !== "string" ||
+      typeof sessionSecret !== "string" ||
+      !adminEmail.trim() ||
       !adminPassword ||
-      !sessionSecret ||
       encoder.encode(sessionSecret).length < 32
     ) {
-      console.error("Admin authentication secrets are missing or invalid.");
+      console.error(
+        "Admin authentication secrets are missing or invalid."
+      );
 
       return json({
         success: false,
@@ -152,11 +194,18 @@ export async function onRequestPost(context) {
 
     const email = data.email.trim().toLowerCase();
 
-    if (email.length > 150 || data.password.length > 1024) {
-      return json({ success: false, message: "Invalid login details." }, 400);
+    if (
+      email.length > 150 ||
+      data.password.length > 1024
+    ) {
+      return json({
+        success: false,
+        message: "Invalid login details."
+      }, 400);
     }
 
-    const expectedEmail = adminEmail.trim().toLowerCase();
+    const expectedEmail =
+      adminEmail.trim().toLowerCase();
 
     const suppliedHash = await passwordHash(
       data.password,
@@ -169,6 +218,7 @@ export async function onRequestPost(context) {
     );
 
     const validEmail = email === expectedEmail;
+
     const validPassword = constantTimeEqual(
       suppliedHash,
       expectedHash
@@ -183,12 +233,15 @@ export async function onRequestPost(context) {
 
     const now = Math.floor(Date.now() / 1000);
 
-    const session = await signSession({
-      email: expectedEmail,
-      iat: now,
-      exp: now + SESSION_DURATION,
-      purpose: "admin"
-    }, sessionSecret);
+    const session = await signSession(
+      {
+        email: expectedEmail,
+        iat: now,
+        exp: now + SESSION_DURATION,
+        purpose: "admin"
+      },
+      sessionSecret
+    );
 
     const cookie = [
       `${COOKIE_NAME}=${session}`,
@@ -207,19 +260,19 @@ export async function onRequestPost(context) {
       {
         status: 200,
         headers: {
-          "Content-Type": "application/json",
+          "Content-Type": "application/json; charset=utf-8",
           "Cache-Control": "no-store",
           "Set-Cookie": cookie
         }
       }
     );
 
-    } catch (error) {
+  } catch (error) {
     console.error("Admin login error:", error);
 
     return json({
       success: false,
-      message: "Server Error: " +
-        (error?.name || "UnknownError")
+      message: "Unable to process login."
     }, 500);
   }
+}
