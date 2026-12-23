@@ -1,4 +1,3 @@
-
 <!DOCTYPE html>
 <html lang="en">
 <head>
@@ -7,6 +6,7 @@
 <meta name="theme-color" content="#102d50">
 <title>NATUREBAY TRAVELS | Explore Beyond</title>
 <meta name="description" content="Discover unforgettable domestic and international holidays with NATUREBAY TRAVELS, Cooch Behar.">
+<script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>
 
 <style>
 :root{
@@ -243,6 +243,7 @@ section{padding:55px 5%}
 <div class="field full"><label>Email Address</label><input id="email" type="email" placeholder="Your email"></div>
 <div class="field full"><label>Special Requirements</label><textarea id="requirements" rows="3" placeholder="Tell us about your requirements"></textarea></div>
 </div>
+<div class="cf-turnstile" data-sitekey="0x4AAAAAAG-uZLcYUCCZQfAn"></div>
 <button class="btn" type="submit">Send Enquiry on WhatsApp →</button>
 </form>
 </section>
@@ -298,25 +299,29 @@ const international=[
 ["Nepal","https://images.unsplash.com/photo-1544735716-392fe2489ffa?w=600"],
 ["Bhutan","https://images.unsplash.com/photo-1464822759023-fed622ff2c3b?w=600"]
 ];
-function showDestinations(list,id){
+function showDestinations(list,id,type){
 document.getElementById(id).innerHTML=list.map(d=>`
 <div class="destination">
 <img src="${d[1]}" alt="${d[0]}" loading="lazy">
 <h3>${d[0]}</h3>
-<a href="#planner" onclick="document.getElementById('destination').value=${JSON.stringify(d[0])}" aria-label="Plan a trip to ${d[0]}"></a>
+<a href="#planner" onclick="pickDestination('${type}','${d[0]}')" aria-label="Plan a trip to ${d[0]}"></a>
 </div>`).join("");
 }
-showDestinations(domestic,"domesticGrid");
-showDestinations(international,"internationalGrid");
+showDestinations(domestic,"domesticGrid","Domestic");
+showDestinations(international,"internationalGrid","International");
 const destSelect=document.getElementById("destination");
 function updateDestinations(){
-const list=destSelect.options;
 destSelect.innerHTML='<option value="">Choose destination</option>';
 const source=document.getElementById("tourType").value==="Domestic"?domestic:international;
 source.forEach(d=>{
 const o=document.createElement("option");
 o.value=d[0];o.textContent=d[0];destSelect.appendChild(o);
 });
+}
+function pickDestination(type,name){
+document.getElementById("tourType").value=type;
+updateDestinations();
+destSelect.value=name;
 }
 document.getElementById("tourType").addEventListener("change",updateDestinations);
 updateDestinations();
@@ -330,6 +335,13 @@ document.getElementById("tripForm").addEventListener("submit", async function(e)
 
     const form = this;
     if (!form.reportValidity()) return;
+
+    const turnstileToken = window.turnstile ? turnstile.getResponse() : "";
+
+    if (!turnstileToken) {
+        alert("Please complete the security check, then press Send again.");
+        return;
+    }
 
     enquirySubmitting = true;
 
@@ -386,6 +398,7 @@ document.getElementById("tripForm").addEventListener("submit", async function(e)
     }
 
     payload.submission_token = pending.token;
+    payload.turnstile_token = turnstileToken;
 
     const message =
         "NEW TRAVEL ENQUIRY - NATUREBAY TRAVELS\n\n" +
@@ -427,7 +440,9 @@ document.getElementById("tripForm").addEventListener("submit", async function(e)
         if (!response.ok || !result.success) {
             throw new Error(result.message || "Database saving failed");
         }
-sessionStorage.removeItem("naturebay_pending_enquiry");
+
+        sessionStorage.removeItem(pendingKey);
+
         if (waWindow) {
             waWindow.location.href = waUrl;
         } else {
@@ -448,6 +463,7 @@ sessionStorage.removeItem("naturebay_pending_enquiry");
         enquirySubmitting = false;
         button.disabled = false;
         button.textContent = originalText;
+        if (window.turnstile) turnstile.reset();
     }
 });
 </script>
