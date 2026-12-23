@@ -1,4 +1,3 @@
-
 const json = (data, status = 200) =>
   Response.json(data, {
     status,
@@ -38,6 +37,34 @@ const validDate = (value) => {
 
   return !Number.isNaN(date.getTime()) &&
     date.toISOString().slice(0, 10) === value;
+};
+
+const verifyTurnstile = async (token, request, secret) => {
+  if (!secret) throw new Error("TURNSTILE_SECRET_MISSING");
+
+  if (typeof token !== "string" || !token || token.length > 2048) {
+    return false;
+  }
+
+  const form = new FormData();
+  form.append("secret", secret);
+  form.append("response", token);
+
+  const ip = request.headers.get("CF-Connecting-IP");
+  if (ip) form.append("remoteip", ip);
+
+  const response = await fetch(
+    "https://challenges.cloudflare.com/turnstile/v0/siteverify",
+    { method: "POST", body: form }
+  );
+
+  const outcome = await response.json();
+
+  if (!outcome.success) {
+    console.warn("Turnstile rejected:", outcome["error-codes"]);
+  }
+
+  return outcome.success === true;
 };
 
 export async function onRequestPost(context) {
@@ -140,6 +167,19 @@ export async function onRequestPost(context) {
         success: false,
         message: "Invalid submission token. Please refresh and try again."
       }, 400);
+    }
+
+    const human = await verifyTurnstile(
+      data.turnstile_token,
+      request,
+      context.env.TURNSTILE_SECRET_KEY
+    );
+
+    if (!human) {
+      return json({
+        success: false,
+        message: "Security check failed. Please refresh and try again."
+      }, 403);
     }
 
     const DB = context.env.DB;
