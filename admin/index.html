@@ -33,6 +33,7 @@ main{max-width:900px;margin:auto;padding:16px 12px}
 .badge{float:right;background:#fff3d6;color:#805d13;border-radius:20px;padding:2px 10px;font-size:12px;font-weight:700}
 .actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
 .actions a{text-decoration:none;border-radius:9px;padding:6px 14px;font-weight:700;background:#e3f7ea;color:#17803d}
+.history{white-space:pre-line}
 .edit{border-top:1px solid #edf0f5;margin-top:12px}
 #notice{font-size:13px;color:#805d13;margin:10px 0}
 </style>
@@ -73,6 +74,7 @@ main{max-width:900px;margin:auto;padding:16px 12px}
 <option value="6">Last 6 Months</option>
 <option value="12">Last 1 Year</option>
 <option value="24">Last 2 Years</option>
+<option value="1200">All Time</option>
 <option value="custom">Custom Date Range</option>
 </select>
 <div id="customDates" class="hidden">
@@ -81,6 +83,18 @@ main{max-width:900px;margin:auto;padding:16px 12px}
 </div>
 <div id="report"></div>
 </div>
+<label>Follow-ups and Trips
+<select id="view">
+<option value="" data-label="All Enquiries">All Enquiries</option>
+<option value="today" data-label="Today's Follow-ups">Today's Follow-ups</option>
+<option value="overdue" data-label="Overdue Follow-ups">Overdue Follow-ups</option>
+<option value="later" data-label="Upcoming Follow-ups">Upcoming Follow-ups</option>
+<option value="upcoming" data-label="Upcoming Trips">Upcoming Trips</option>
+<option value="ongoing" data-label="Ongoing Trips">Ongoing Trips</option>
+<option value="completed" data-label="Completed Trips">Completed Trips</option>
+<option value="cancelled" data-label="Cancelled">Cancelled</option>
+</select>
+</label>
 <div class="tools">
 <input id="search" type="search" placeholder="Search name, mobile, destination">
 <select id="filter"><option value="">All statuses</option></select>
@@ -100,7 +114,9 @@ const STATUSES = ["New","Contacted","Follow-up","Negotiating","Confirmed","Advan
 const BOOKED = ["Confirmed","Advance Paid","Fully Paid","Trip Completed"];
 const PROGRESS = ["Contacted","Follow-up","Negotiating"];
 const FIELDS = [
-  ["status","Status"], ["admin_notes","Admin Notes","textarea"],
+  ["status","Status"], ["followup_date","Next Follow-up Date","date"],
+  ["contact_note","Add Contact Note (what was discussed)","textarea"],
+  ["admin_notes","Admin Notes","textarea"],
   ["selling_price","Selling Price (₹)","money"], ["cost_price","Cost Price (₹)","money"],
   ["advance_received","Advance Received (₹)","money"], ["balance_received","Later Payments Received (₹)","money"],
   ["booking_date","Booking Date","date"],
@@ -175,11 +191,47 @@ async function load() {
 
     $("notice").textContent = "";
     $("reportBox").classList.toggle("hidden", trash);
-    if (!trash) renderReport();
+    $("view").parentElement.classList.toggle("hidden", trash);
+    if (!trash) {
+      renderReport();
+      renderViewCounts();
+    }
     render();
   } catch (error) {
     $("notice").textContent = error.message;
   }
+}
+
+const CLOSED = ["Trip Completed", "Not Interested", "Cancelled"];
+
+// Quick views: follow-ups and trips, based on India's date.
+function matchesView(e) {
+  const view = $("view").value;
+  const today = todayIndia();
+  const due = !CLOSED.includes(e.status) && e.followup_date;
+  const booked = BOOKED.includes(e.status);
+  const start = e.departure_date;
+  const end = e.return_date || e.departure_date;
+
+  if (view === "today") return !!due && e.followup_date === today;
+  if (view === "overdue") return !!due && e.followup_date < today;
+  if (view === "later") return !!due && e.followup_date > today;
+  if (view === "upcoming") return booked && e.status !== "Trip Completed" && start > today;
+  if (view === "ongoing") return booked && e.status !== "Trip Completed" && start <= today && end >= today;
+  if (view === "completed") return e.status === "Trip Completed";
+  if (view === "cancelled") return e.status === "Cancelled";
+  return true;
+}
+
+function renderViewCounts() {
+  const selected = $("view").value;
+
+  [...$("view").options].forEach(option => {
+    $("view").value = option.value;
+    option.textContent = option.dataset.label + " (" + enquiries.filter(matchesView).length + ")";
+  });
+
+  $("view").value = selected;
 }
 
 function filtered() {
@@ -188,6 +240,7 @@ function filtered() {
 
   return enquiries.filter(e =>
     (!status || e.status === status) &&
+    (trash || matchesView(e)) &&
     [e.customer_name, e.mobile, e.destination].join(" ").toLowerCase().includes(text)
   );
 }
@@ -271,9 +324,11 @@ function card(item) {
     ["Places", item.places],
     ["Room", [item.rooms, item.room_category, item.duration].filter(Boolean).join(" | ")],
     ["Requirements", item.requirements],
-    ["Notes", item.admin_notes]
+    ["Notes", item.admin_notes],
+    ["Follow-up Date", item.followup_date],
+    ["Contact History", item.contact_history]
   ].forEach(([label, value]) => {
-    if (value) box.appendChild(el("div", label + ": " + value));
+    if (value) box.appendChild(el("div", label + ": " + value, label === "Contact History" ? "history" : ""));
   });
 
   if ([item.selling_price, item.cost_price, item.advance_received, item.balance_received].some(v => v != null)) {
@@ -462,6 +517,7 @@ $("logoutButton").addEventListener("click", async () => {
 
 STATUSES.forEach(s => $("filter").appendChild(el("option", s)));
 ["period", "fromDate", "toDate"].forEach(id => $(id).addEventListener("change", renderReport));
+$("view").addEventListener("change", render);
 $("search").addEventListener("input", render);
 $("filter").addEventListener("change", render);
 $("refreshButton").addEventListener("click", load);
