@@ -34,6 +34,13 @@ main{max-width:900px;margin:auto;padding:16px 12px}
 .actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
 .actions a{text-decoration:none;border-radius:9px;padding:6px 14px;font-weight:700;background:#e3f7ea;color:#17803d}
 .history{white-space:pre-line}
+.table-wrap{overflow-x:auto}
+table{width:100%;border-collapse:collapse;font-size:12px}
+th,td{text-align:left;padding:6px;border-bottom:1px solid #edf0f5}
+@media print{
+header,.stats,.tools,#list,#notice,.no-print,main>label{display:none!important}
+.card{box-shadow:none}
+}
 .edit{border-top:1px solid #edf0f5;margin-top:12px}
 #notice{font-size:13px;color:#805d13;margin:10px 0}
 </style>
@@ -82,6 +89,10 @@ main{max-width:900px;margin:auto;padding:16px 12px}
 <label>To<input type="date" id="toDate"></label>
 </div>
 <div id="report"></div>
+<div class="actions no-print">
+<button id="reportCsv" type="button">Download Report (Excel/CSV)</button>
+<button id="printButton" type="button">Save Report as PDF</button>
+</div>
 </div>
 <label>Follow-ups and Trips
 <select id="view">
@@ -452,6 +463,79 @@ function renderReport() {
     output.appendChild(el("strong", (bookings.length - complete.length) +
       " booking(s) without Selling or Cost Price are not in Sales, Cost and Profit."));
   }
+
+  addTables(output, from, to);
+}
+
+// Totals grouped by destination, month or year.
+// Enquiries are counted by enquiry date, bookings and money by booking date.
+function summarize(list, from, to, keyOf) {
+  const groups = new Map();
+  const group = key => {
+    if (!groups.has(key)) groups.set(key, [key, 0, 0, 0, 0]);
+    return groups.get(key);
+  };
+
+  list.forEach(e => {
+    const created = String(e.created_at || "").slice(0, 10);
+    const booked = e.booking_date || created;
+
+    if (created >= from && created <= to) group(keyOf(e, created))[1] += 1;
+
+    if (BOOKED.includes(e.status) && booked >= from && booked <= to) {
+      const row = group(keyOf(e, booked));
+      row[2] += 1;
+      if (e.selling_price != null && e.cost_price != null) {
+        row[3] += e.selling_price;
+        row[4] += e.selling_price - e.cost_price;
+      }
+    }
+  });
+
+  return [...groups.values()];
+}
+
+let summaryRows = [];
+
+function addTables(output, from, to) {
+  summaryRows = [["Report", "Name", "Enquiries", "Bookings", "Sales", "Net Profit"]];
+
+  [
+    ["Destination", e => e.destination || "Unknown"],
+    ["Month", (e, date) => date.slice(0, 7)],
+    ["Year", (e, date) => date.slice(0, 4)]
+  ].forEach(([title, keyOf]) => {
+    const rows = summarize(enquiries, from, to, keyOf);
+    rows.sort((a, b) => title === "Destination" ? b[1] - a[1] : b[0].localeCompare(a[0]));
+
+    const wrap = el("div", undefined, "table-wrap");
+    const table = el("table");
+    [[title, "Enq.", "Book.", "Sales", "Profit"], ...rows].forEach((values, index) => {
+      const tr = el("tr");
+      values.forEach((value, column) => {
+        tr.appendChild(el(index ? "td" : "th", index && column > 2 ? money(value) : value));
+      });
+      table.appendChild(tr);
+    });
+    wrap.appendChild(table);
+    output.appendChild(el("h4", title + "-wise Report"));
+    output.appendChild(wrap);
+    rows.forEach(row => summaryRows.push([title, ...row]));
+  });
+}
+
+function saveCsv(rows, name) {
+  const cell = value => {
+    let text = String(value ?? "");
+    if (typeof value !== "number" && /^[=+\-@\t\r]/.test(text)) text = "'" + text;
+    return '"' + text.replace(/"/g, '""') + '"';
+  };
+  const csv = rows.map(row => row.map(cell).join(",")).join("\r\n");
+  const link = el("a");
+  link.href = URL.createObjectURL(new Blob(["\ufeff" + csv], { type: "text/csv;charset=utf-8" }));
+  link.download = name + "-" + todayIndia() + ".csv";
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 1000);
 }
 
 function downloadCsv() {
@@ -518,6 +602,11 @@ $("logoutButton").addEventListener("click", async () => {
 STATUSES.forEach(s => $("filter").appendChild(el("option", s)));
 ["period", "fromDate", "toDate"].forEach(id => $(id).addEventListener("change", renderReport));
 $("view").addEventListener("change", render);
+$("reportCsv").addEventListener("click", () => {
+  if (summaryRows.length < 2) return alert("No report data.");
+  saveCsv(summaryRows, "naturebay-report");
+});
+$("printButton").addEventListener("click", () => window.print());
 $("search").addEventListener("input", render);
 $("filter").addEventListener("change", render);
 $("refreshButton").addEventListener("click", load);
