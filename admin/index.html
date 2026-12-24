@@ -66,6 +66,21 @@ main{max-width:900px;margin:auto;padding:16px 12px}
 <div class="stat"><span>In Progress</span><h2 id="progressCount">—</h2></div>
 <div class="stat"><span>Confirmed Bookings</span><h2 id="confirmedCount">—</h2></div>
 </div>
+<div class="card" id="reportBox" style="margin-top:14px">
+<strong>Profit Report</strong>
+<select id="period">
+<option value="1">Last 1 Month</option>
+<option value="6">Last 6 Months</option>
+<option value="12">Last 1 Year</option>
+<option value="24">Last 2 Years</option>
+<option value="custom">Custom Date Range</option>
+</select>
+<div id="customDates" class="hidden">
+<label>From<input type="date" id="fromDate"></label>
+<label>To<input type="date" id="toDate"></label>
+</div>
+<div id="report"></div>
+</div>
 <div class="tools">
 <input id="search" type="search" placeholder="Search name, mobile, destination">
 <select id="filter"><option value="">All statuses</option></select>
@@ -86,6 +101,9 @@ const BOOKED = ["Confirmed","Advance Paid","Fully Paid","Trip Completed"];
 const PROGRESS = ["Contacted","Follow-up","Negotiating"];
 const FIELDS = [
   ["status","Status"], ["admin_notes","Admin Notes","textarea"],
+  ["selling_price","Selling Price (₹)","money"], ["cost_price","Cost Price (₹)","money"],
+  ["advance_received","Advance Received (₹)","money"], ["balance_received","Later Payments Received (₹)","money"],
+  ["booking_date","Booking Date","date"],
   ["customer_name","Customer Name"], ["mobile","Mobile","tel"],
   ["email","Email","email"], ["destination","Destination"],
   ["departure_date","Departure Date","date"], ["return_date","Return Date","date"],
@@ -156,6 +174,8 @@ async function load() {
     }
 
     $("notice").textContent = "";
+    $("reportBox").classList.toggle("hidden", trash);
+    if (!trash) renderReport();
     render();
   } catch (error) {
     $("notice").textContent = error.message;
@@ -209,6 +229,12 @@ function editForm(item) {
       input.type = type || "text";
     }
 
+    if (type === "money") {
+      input.type = "number";
+      input.min = "0";
+      input.step = "0.01";
+    }
+
     input.name = name;
     input.value = item[name] ?? "";
 
@@ -250,6 +276,17 @@ function card(item) {
     if (value) box.appendChild(el("div", label + ": " + value));
   });
 
+  if ([item.selling_price, item.cost_price, item.advance_received, item.balance_received].some(v => v != null)) {
+    const received = (item.advance_received || 0) + (item.balance_received || 0);
+    const show = v => v == null ? "Not entered" : money(v);
+    box.appendChild(el("div", "Selling: " + show(item.selling_price) + " | Cost: " + show(item.cost_price)));
+    if (item.selling_price != null && item.cost_price != null) {
+      box.appendChild(el("strong", "Net Profit: " + money(item.selling_price - item.cost_price)));
+    }
+    box.appendChild(el("div", "Received: " + money(received) +
+      (item.selling_price == null ? "" : " | Due: " + money(item.selling_price - received))));
+  }
+
   const actions = el("div", undefined, "actions");
   box.appendChild(actions);
 
@@ -288,7 +325,8 @@ function card(item) {
   });
 
   actionButton(actions, "Delete", "danger", b => {
-    if (confirm("Move " + item.customer_name + " to Trash?")) {
+    const warning = BOOKED.includes(item.status) ? " Its amounts will be removed from the report." : "";
+    if (confirm("Move " + item.customer_name + " to Trash?" + warning)) {
       act({ action: "trash", id: item.id }, b);
     }
   });
@@ -305,6 +343,60 @@ function render() {
   }
 
   rows.forEach(item => $("list").appendChild(card(item)));
+}
+
+function money(value) {
+  return "₹" + Number(value).toLocaleString("en-IN", { maximumFractionDigits: 2 });
+}
+
+function todayIndia() {
+  return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(new Date());
+}
+
+function monthsAgo(months) {
+  const [y, m, d] = todayIndia().split("-").map(Number);
+  const lastDay = new Date(Date.UTC(y, m - months, 0)).getUTCDate();
+  return new Date(Date.UTC(y, m - 1 - months, Math.min(d, lastDay))).toISOString().slice(0, 10);
+}
+
+function renderReport() {
+  const period = $("period").value;
+  const custom = period === "custom";
+  $("customDates").classList.toggle("hidden", !custom);
+
+  const from = custom ? $("fromDate").value : monthsAgo(Number(period));
+  const to = custom ? $("toDate").value : todayIndia();
+  const output = $("report");
+  output.textContent = "";
+
+  if (!from || !to) {
+    output.textContent = "Choose both dates.";
+    return;
+  }
+
+  const bookings = enquiries.filter(e => {
+    const date = e.booking_date || String(e.created_at || "").slice(0, 10);
+    return BOOKED.includes(e.status) && date >= from && date <= to;
+  });
+
+  const complete = bookings.filter(e => e.selling_price != null && e.cost_price != null);
+  const sum = (list, value) => list.reduce((total, e) => total + value(e), 0);
+  const received = e => (e.advance_received || 0) + (e.balance_received || 0);
+
+  [
+    "Period: " + from + " to " + to,
+    "Bookings: " + bookings.length,
+    "Total Sales: " + money(sum(complete, e => e.selling_price)),
+    "Total Cost: " + money(sum(complete, e => e.cost_price)),
+    "Net Profit: " + money(sum(complete, e => e.selling_price - e.cost_price)),
+    "Money Received: " + money(sum(bookings, received)),
+    "Pending Payment: " + money(sum(bookings, e => Math.max(0, (e.selling_price || 0) - received(e))))
+  ].forEach(line => output.appendChild(el("div", line)));
+
+  if (complete.length < bookings.length) {
+    output.appendChild(el("strong", (bookings.length - complete.length) +
+      " booking(s) without Selling or Cost Price are not in Sales, Cost and Profit."));
+  }
 }
 
 function downloadCsv() {
@@ -369,6 +461,7 @@ $("logoutButton").addEventListener("click", async () => {
 });
 
 STATUSES.forEach(s => $("filter").appendChild(el("option", s)));
+["period", "fromDate", "toDate"].forEach(id => $(id).addEventListener("change", renderReport));
 $("search").addEventListener("input", render);
 $("filter").addEventListener("change", render);
 $("refreshButton").addEventListener("click", load);
