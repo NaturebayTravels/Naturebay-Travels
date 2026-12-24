@@ -9,8 +9,11 @@ const STATUSES = [
 
 const TEXT_LIMITS = {
   customer_name: 100, mobile: 30, email: 150, destination: 200,
-  departure_date: 10, return_date: 10, requirements: 5000, admin_notes: 5000
+  departure_date: 10, return_date: 10, booking_date: 10, requirements: 5000, admin_notes: 5000
 };
+
+const MONEY = ["selling_price", "cost_price", "advance_received", "balance_received"];
+const BOOKED = "'Confirmed','Advance Paid','Fully Paid','Trip Completed'";
 
 const NUMBER_LIMITS = { adults: [1, 50], children: [0, 50], infants: [0, 20] };
 
@@ -82,9 +85,14 @@ async function ensureColumns(db) {
   const info = await db.prepare("PRAGMA table_info(enquiries)").all();
   const names = info.results.map(column => column.name);
 
-  for (const name of ["admin_notes", "deleted_at"]) {
+  const wanted = [
+    ["admin_notes", "TEXT"], ["deleted_at", "TEXT"], ["booking_date", "TEXT"],
+    ...MONEY.map(name => [name, "REAL"])
+  ];
+
+  for (const [name, type] of wanted) {
     if (!names.includes(name)) {
-      await db.prepare(`ALTER TABLE enquiries ADD COLUMN ${name} TEXT`).run();
+      await db.prepare(`ALTER TABLE enquiries ADD COLUMN ${name} ${type}`).run();
     }
   }
 }
@@ -192,6 +200,20 @@ export async function onRequestPost({ request, env }) {
         values.push(value);
       }
 
+      for (const name of MONEY) {
+        if (fields[name] === undefined) continue;
+
+        const text = String(fields[name]).trim();
+        const value = text === "" ? null : Number(text);
+
+        if (value !== null && !(value >= 0 && value <= 1000000000)) {
+          return fail("Invalid amount: " + name);
+        }
+
+        columns.push(name);
+        values.push(value);
+      }
+
       if (fields.status !== undefined) {
         if (!STATUSES.includes(fields.status)) return fail("Invalid status.");
         columns.push("status");
@@ -212,6 +234,15 @@ export async function onRequestPost({ request, env }) {
     const result = await statement.run();
 
     if (!result.meta?.changes) return fail("Enquiry not found.", 404);
+
+    if (data.action === "update") {
+      // Booking date (India time) is filled once, when a booking is confirmed.
+      await env.DB.prepare(
+        "UPDATE enquiries SET booking_date = date('now', '+330 minutes') " +
+        "WHERE id = ? AND status IN (" + BOOKED + ") " +
+        "AND (booking_date IS NULL OR booking_date = '')"
+      ).bind(id).run();
+    }
 
     return json({ success: true });
   } catch (error) {
