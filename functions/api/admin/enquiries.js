@@ -9,7 +9,7 @@ const STATUSES = [
 
 const TEXT_LIMITS = {
   customer_name: 100, mobile: 30, email: 150, destination: 200,
-  departure_date: 10, return_date: 10, booking_date: 10, requirements: 5000, admin_notes: 5000
+  departure_date: 10, return_date: 10, booking_date: 10, followup_date: 10, requirements: 5000, admin_notes: 5000
 };
 
 const MONEY = ["selling_price", "cost_price", "advance_received", "balance_received"];
@@ -86,7 +86,7 @@ async function ensureColumns(db) {
   const names = info.results.map(column => column.name);
 
   const wanted = [
-    ["admin_notes", "TEXT"], ["deleted_at", "TEXT"], ["booking_date", "TEXT"],
+    ["admin_notes", "TEXT"], ["followup_date", "TEXT"], ["contact_history", "TEXT"], ["deleted_at", "TEXT"], ["booking_date", "TEXT"],
     ...MONEY.map(name => [name, "REAL"])
   ];
 
@@ -218,6 +218,23 @@ export async function onRequestPost({ request, env }) {
         if (!STATUSES.includes(fields.status)) return fail("Invalid status.");
         columns.push("status");
         values.push(fields.status);
+      }
+
+      const contact = String(fields.contact_note || "").trim();
+
+      if (contact.length > 1000) return fail("Contact note is too long.");
+
+      if (contact) {
+        // Newest first, with India date and time.
+        columns.push("contact_history");
+        const stamp = new Date(Date.now() + 330 * 60000)
+          .toISOString().slice(0, 16).replace("T", " ");
+        const row = await env.DB.prepare(
+          "SELECT contact_history FROM enquiries WHERE id = ?"
+        ).bind(id).first();
+        values.push(
+          (stamp + " - " + contact + "\n" + (row?.contact_history || "")).slice(0, 10000)
+        );
       }
 
       if (!columns.length) return fail("Nothing to update.");
