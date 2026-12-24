@@ -1,230 +1,221 @@
-
 const COOKIE_NAME = "__Host-nbt_admin_session";
 const SESSION_DURATION = 8 * 60 * 60;
 const encoder = new TextEncoder();
+
+const STATUSES = [
+  "New", "Contacted", "Follow-up", "Negotiating", "Confirmed",
+  "Advance Paid", "Fully Paid", "Trip Completed", "Not Interested", "Cancelled"
+];
+
+const TEXT_LIMITS = {
+  customer_name: 100, mobile: 30, email: 150, destination: 200,
+  departure_date: 10, return_date: 10, requirements: 5000, admin_notes: 5000
+};
+
+const NUMBER_LIMITS = { adults: [1, 50], children: [0, 50], infants: [0, 20] };
 
 function json(data, status = 200) {
   return new Response(JSON.stringify(data), {
     status,
     headers: {
       "Content-Type": "application/json; charset=utf-8",
-      "Cache-Control": "no-store, no-cache, must-revalidate, private",
-      "Pragma": "no-cache"
+      "Cache-Control": "no-store, private"
     }
   });
 }
 
-function base64UrlToBytes(value) {
-  if (!/^[A-Za-z0-9_-]+$/.test(value)) {
-    throw new Error("Invalid token encoding");
-  }
-
-  const base64 = value
-    .replace(/-/g, "+")
-    .replace(/_/g, "/");
-
-  const padded = base64 + "=".repeat(
-    (4 - base64.length % 4) % 4
-  );
-
-  const binary = atob(padded);
-
-  return Uint8Array.from(
-    binary,
-    char => char.charCodeAt(0)
-  );
+function fail(message, status = 400) {
+  return json({ success: false, message }, status);
 }
 
-function getCookie(request) {
-  const cookieHeader = request.headers.get("Cookie") || "";
-
-  for (const item of cookieHeader.split(";")) {
-    const separator = item.indexOf("=");
-
-    if (separator === -1) continue;
-
-    const name = item.slice(0, separator).trim();
-
-    if (name === COOKIE_NAME) {
-      return item.slice(separator + 1).trim();
-    }
-  }
-
-  return null;
+function toBytes(value) {
+  const base64 = value.replace(/-/g, "+").replace(/_/g, "/");
+  const padded = base64 + "=".repeat((4 - base64.length % 4) % 4);
+  return Uint8Array.from(atob(padded), c => c.charCodeAt(0));
 }
 
-async function verifyAdminSession(token, env) {
-  if (
-    typeof env.ADMIN_EMAIL !== "string" ||
-    typeof env.ADMIN_SESSION_SECRET !== "string"
-  ) {
+async function isAdmin(request, env) {
+  const secret = env.ADMIN_SESSION_SECRET;
+  const email = (env.ADMIN_EMAIL || "").trim().toLowerCase();
+
+  if (!email || !secret || encoder.encode(secret).length < 32) {
     throw new Error("Authentication configuration missing");
   }
 
-  const secret = env.ADMIN_SESSION_SECRET;
-  const expectedEmail = env.ADMIN_EMAIL.trim().toLowerCase();
+  const cookie = (request.headers.get("Cookie") || "")
+    .split(";")
+    .map(item => item.trim())
+    .find(item => item.startsWith(COOKIE_NAME + "="));
 
-  if (
-    encoder.encode(secret).length < 32 ||
-    !expectedEmail ||
-    !expectedEmail.includes("@")
-  ) {
-    throw new Error("Invalid authentication configuration");
-  }
+  if (!cookie) return false;
 
-  if (
-    typeof token !== "string" ||
-    token.length > 4096
-  ) {
-    return false;
-  }
-
+  const token = cookie.slice(COOKIE_NAME.length + 1);
   const parts = token.split(".");
 
-  if (parts.length !== 2) return false;
-
-  const [data, signature] = parts;
-
-  if (!data || !signature) return false;
-
-  let payload;
+  if (token.length > 4096 || parts.length !== 2) return false;
 
   try {
-    const bytes = base64UrlToBytes(data);
+    const key = await crypto.subtle.importKey(
+      "raw", encoder.encode(secret),
+      { name: "HMAC", hash: "SHA-256" }, false, ["verify"]
+    );
 
-    const text = new TextDecoder("utf-8", {
-      fatal: true
-    }).decode(bytes);
+    const valid = await crypto.subtle.verify(
+      "HMAC", key, toBytes(parts[1]), encoder.encode(parts[0])
+    );
 
-    payload = JSON.parse(text);
+    if (!valid) return false;
+
+    const payload = JSON.parse(new TextDecoder().decode(toBytes(parts[0])));
+    const now = Math.floor(Date.now() / 1000);
+
+    return payload.email === email &&
+      payload.purpose === "admin" &&
+      payload.exp > now &&
+      payload.exp - payload.iat === SESSION_DURATION;
   } catch {
     return false;
   }
+}
 
-  if (
-    !payload ||
-    typeof payload !== "object" ||
-    Array.isArray(payload)
-  ) {
-    return false;
+async function ensureColumns(db) {
+  const info = await db.prepare("PRAGMA table_info(enquiries)").all();
+  const names = info.results.map(column => column.name);
+
+  for (const name of ["admin_notes", "deleted_at"]) {
+    if (!names.includes(name)) {
+      await db.prepare(`ALTER TABLE enquiries ADD COLUMN ${name} TEXT`).run();
+    }
   }
-
-  const now = Math.floor(Date.now() / 1000);
-
-  if (
-    typeof payload.email !== "string" ||
-    payload.email.trim().toLowerCase() !== expectedEmail ||
-    payload.purpose !== "admin" ||
-    !Number.isSafeInteger(payload.iat) ||
-    !Number.isSafeInteger(payload.exp) ||
-    payload.iat > now + 60 ||
-    payload.exp <= now ||
-    payload.exp <= payload.iat ||
-    payload.exp - payload.iat !== SESSION_DURATION
-  ) {
-    return false;
-  }
-
-  let signatureBytes;
-
-  try {
-    signatureBytes = base64UrlToBytes(signature);
-  } catch {
-    return false;
-  }
-
-  if (signatureBytes.length !== 32) {
-    return false;
-  }
-
-  const key = await crypto.subtle.importKey(
-    "raw",
-    encoder.encode(secret),
-    {
-      name: "HMAC",
-      hash: "SHA-256"
-    },
-    false,
-    ["verify"]
-  );
-
-  return crypto.subtle.verify(
-    "HMAC",
-    key,
-    signatureBytes,
-    encoder.encode(data)
-  );
 }
 
 export async function onRequestGet({ request, env }) {
   try {
-    // Verify Admin Session
-    const token = getCookie(request);
-
-    if (!token) {
-      return json({
-        success: false,
-        message: "Admin authentication required."
-      }, 401);
+    if (!(await isAdmin(request, env))) {
+      return fail("Admin authentication required.", 401);
     }
 
-    const authenticated = await verifyAdminSession(
-      token,
-      env
+    await ensureColumns(env.DB);
+
+    const trash = new URL(request.url).searchParams.get("trash") === "1";
+
+    const result = await env.DB.prepare(
+      "SELECT * FROM enquiries WHERE deleted_at IS " +
+      (trash ? "NOT NULL" : "NULL") +
+      " ORDER BY id DESC"
+    ).all();
+
+    const enquiries = result.results.map(
+      ({ submission_token, ...item }) => item
     );
 
-    if (!authenticated) {
-      return json({
-        success: false,
-        message: "Invalid or expired admin session."
-      }, 401);
-    }
-
-    // Verify database connection
-    if (!env.DB) {
-      throw new Error("Database unavailable");
-    }
-
-    // Fetch enquiries from D1
-    const result = await env.DB.prepare(`
-      SELECT
-        id,
-        customer_name,
-        mobile,
-        email,
-        tour_type,
-        destination,
-        places,
-        adults,
-        children,
-        infants,
-        child_details,
-        rooms,
-        room_category,
-        duration,
-        departure_date,
-        return_date,
-        stay_plan,
-        requirements,
-        status,
-        created_at
-      FROM enquiries
-      ORDER BY id DESC
-      LIMIT 200
-    `).all();
-
-    return json({
-      success: true,
-      count: result.results.length,
-      enquiries: result.results
-    });
-
+    return json({ success: true, count: enquiries.length, enquiries });
   } catch (error) {
-    console.error("Admin Enquiries API Error:", error);
+    console.error("Admin enquiries read error:", error);
+    return fail("Unable to load enquiries.", 500);
+  }
+}
 
-    return json({
-      success: false,
-      message: "Unable to load enquiries."
-    }, 500);
+export async function onRequestPost({ request, env }) {
+  try {
+    if (!(await isAdmin(request, env))) {
+      return fail("Admin authentication required.", 401);
+    }
+
+    if (request.headers.get("Origin") !== new URL(request.url).origin) {
+      return fail("Invalid request origin.", 403);
+    }
+
+    let data;
+
+    try {
+      data = await request.json();
+    } catch {
+      return fail("Invalid request data.");
+    }
+
+    const id = Number(data?.id);
+
+    if (!Number.isInteger(id) || id < 1) return fail("Invalid enquiry ID.");
+
+    await ensureColumns(env.DB);
+
+    let statement;
+
+    if (data.action === "trash") {
+      statement = env.DB.prepare(
+        "UPDATE enquiries SET deleted_at = CURRENT_TIMESTAMP " +
+        "WHERE id = ? AND deleted_at IS NULL"
+      ).bind(id);
+    } else if (data.action === "restore") {
+      statement = env.DB.prepare(
+        "UPDATE enquiries SET deleted_at = NULL WHERE id = ?"
+      ).bind(id);
+    } else if (data.action === "delete") {
+      statement = env.DB.prepare(
+        "DELETE FROM enquiries WHERE id = ? AND deleted_at IS NOT NULL"
+      ).bind(id);
+    } else if (data.action === "update") {
+      const fields = data.fields || {};
+      const columns = [];
+      const values = [];
+
+      for (const [name, max] of Object.entries(TEXT_LIMITS)) {
+        if (fields[name] === undefined) continue;
+
+        const value = String(fields[name]).trim();
+
+        if (value.length > max) return fail("Text is too long: " + name);
+
+        if (["customer_name", "mobile", "destination"].includes(name) && !value) {
+          return fail("Name, mobile and destination are required.");
+        }
+
+        if (name.endsWith("_date") && value && !/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+          return fail("Invalid date.");
+        }
+
+        columns.push(name);
+        values.push(value);
+      }
+
+      for (const [name, [min, max]] of Object.entries(NUMBER_LIMITS)) {
+        if (fields[name] === undefined) continue;
+
+        const value = Number(fields[name]);
+
+        if (!Number.isInteger(value) || value < min || value > max) {
+          return fail("Invalid number: " + name);
+        }
+
+        columns.push(name);
+        values.push(value);
+      }
+
+      if (fields.status !== undefined) {
+        if (!STATUSES.includes(fields.status)) return fail("Invalid status.");
+        columns.push("status");
+        values.push(fields.status);
+      }
+
+      if (!columns.length) return fail("Nothing to update.");
+
+      statement = env.DB.prepare(
+        "UPDATE enquiries SET " +
+        columns.map(name => name + " = ?").join(", ") +
+        " WHERE id = ? AND deleted_at IS NULL"
+      ).bind(...values, id);
+    } else {
+      return fail("Unknown action.");
+    }
+
+    const result = await statement.run();
+
+    if (!result.meta?.changes) return fail("Enquiry not found.", 404);
+
+    return json({ success: true });
+  } catch (error) {
+    console.error("Admin enquiries write error:", error);
+    return fail("Unable to save changes.", 500);
   }
 }
