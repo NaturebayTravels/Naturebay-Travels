@@ -56,6 +56,25 @@ body.quote>section{display:none!important}
 body.quote{background:#fff}
 body.quote #quoteArea{display:block}
 }
+body{background:linear-gradient(180deg,#eef2ff,#f3f6fb 300px)}
+header{background:linear-gradient(90deg,#1e3a8a,#7c3aed);position:sticky;top:0;z-index:5}
+main{padding-bottom:90px}
+.tiles{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.tile{color:#fff;text-align:left;padding:16px;border-radius:14px;box-shadow:0 4px 14px #0002}
+.tile span{display:block;font-size:12px}
+.tile b{font-size:24px}
+.t-sky{background:#0284c7}.t-orange{background:#ea580c}.t-purple{background:#7c3aed}.t-red{background:#dc2626}.t-green{background:#15803d}.t-blue{background:#1d4ed8}.t-grey{background:#475569}
+.sky{background:#e0f2fe;border-color:#0284c7}
+.badge.green{background:#dcfce7;color:#166534}.badge.orange{background:#ffedd5;color:#9a3412}.badge.purple{background:#f3e8ff;color:#6b21a8}.badge.grey{background:#e2e8f0;color:#334155}.badge.sky{color:#075985}
+.stripe-sky,.stripe-orange,.stripe-green,.stripe-purple,.stripe-grey{border-left:6px solid}
+.stripe-sky{border-color:#0284c7}.stripe-orange{border-color:#ea580c}.stripe-green{border-color:#15803d}.stripe-purple{border-color:#7c3aed}.stripe-grey{border-color:#94a3b8}
+.red-text{color:#dc2626;font-weight:700}
+.filters{display:grid;grid-template-columns:1fr 1fr;gap:0 10px}
+.menu-list,.page .menu{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:12px}
+.nav{position:fixed;left:0;right:0;bottom:0;display:flex;background:#fff;box-shadow:0 -3px 14px #0002;z-index:6;padding-bottom:env(safe-area-inset-bottom)}
+.nav button{flex:1;background:none;color:#64748b;border-radius:0;font-size:12px}
+.nav button.active{color:#1d4ed8;background:#dbeafe}
+@media print{.nav,h3{display:none!important}}
 .edit{border-top:1px solid #edf0f5;margin-top:12px}
 #notice{font-size:13px;color:#805d13;margin:10px 0}
 </style>
@@ -83,13 +102,43 @@ body.quote #quoteArea{display:block}
 <button class="danger" id="logoutButton">Logout</button>
 </header>
 <main>
-<div class="stats">
-<div class="stat"><span>Total Enquiries</span><h2 id="totalCount">—</h2></div>
-<div class="stat"><span>New</span><h2 id="newCount">—</h2></div>
-<div class="stat"><span>In Progress</span><h2 id="progressCount">—</h2></div>
-<div class="stat"><span>Confirmed Bookings</span><h2 id="confirmedCount">—</h2></div>
+<div id="notice" role="status"></div>
+
+<div class="page" data-page="home">
+<h3>🏠 Dashboard</h3>
+<div id="tiles" class="tiles"></div>
+<div id="alerts" class="no-print"></div>
 </div>
-<div class="card" id="reportBox" style="margin-top:14px">
+
+<div class="page hidden" data-page="customers">
+<h3 id="listTitle">👥 Customers</h3>
+<input id="search" type="search" placeholder="🔍 Name, mobile or destination">
+<div class="filters">
+<label>Status<select id="filter"><option value="">All statuses</option></select></label>
+<label>Destination<select id="destFilter"></select></label>
+<label>Travel Month<input type="month" id="monthFilter"></label>
+<label>Quick View<select id="view">
+<option value="" data-label="All">All</option>
+<option value="today" data-label="Today's Follow-ups">Today's Follow-ups</option>
+<option value="overdue" data-label="Overdue Follow-ups">Overdue Follow-ups</option>
+<option value="due" data-label="Follow-ups Due">Follow-ups Due</option>
+<option value="later" data-label="Upcoming Follow-ups">Upcoming Follow-ups</option>
+<option value="week" data-label="Trips in 7 Days">Trips in 7 Days</option>
+<option value="upcoming" data-label="Upcoming Trips">Upcoming Trips</option>
+<option value="ongoing" data-label="Ongoing Trips">Ongoing Trips</option>
+<option value="completed" data-label="Completed Trips">Completed Trips</option>
+<option value="booked" data-label="Bookings">Bookings</option>
+<option value="pending" data-label="Pending Payments">Pending Payments</option>
+<option value="cancelled" data-label="Cancelled">Cancelled</option>
+</select></label>
+</div>
+<div class="tools"><button id="clearButton">Clear Filters</button><button id="refreshButton">↻ Refresh</button></div>
+<div id="list"></div>
+</div>
+
+<div class="page hidden" data-page="finance">
+<h3>💰 Finance</h3>
+<div class="card" id="reportBox">
 <strong>Profit Report</strong>
 <select id="period">
 <option value="1">Last 1 Month</option>
@@ -109,32 +158,25 @@ body.quote #quoteArea{display:block}
 <button id="printButton" type="button">Save Report as PDF</button>
 </div>
 </div>
-<label>Follow-ups and Trips
-<select id="view">
-<option value="" data-label="All Enquiries">All Enquiries</option>
-<option value="today" data-label="Today's Follow-ups">Today's Follow-ups</option>
-<option value="overdue" data-label="Overdue Follow-ups">Overdue Follow-ups</option>
-<option value="later" data-label="Upcoming Follow-ups">Upcoming Follow-ups</option>
-<option value="upcoming" data-label="Upcoming Trips">Upcoming Trips</option>
-<option value="ongoing" data-label="Ongoing Trips">Ongoing Trips</option>
-<option value="completed" data-label="Completed Trips">Completed Trips</option>
-<option value="cancelled" data-label="Cancelled">Cancelled</option>
-</select>
-</label>
-<div id="alerts" class="no-print"></div>
-<div class="tools">
-<input id="search" type="search" placeholder="Search name, mobile, destination">
-<select id="filter"><option value="">All statuses</option></select>
-<button id="refreshButton">Refresh</button>
-<button id="trashButton">View Trash</button>
-<button id="csvButton">Download CSV</button>
-<button id="backupButton">Full Backup</button>
-<button id="activityButton">Activity History</button>
 </div>
-<div id="notice" role="status"></div>
+
+<div class="page hidden" data-page="more">
+<h3>⚙️ More</h3>
+<div class="menu">
+<button id="trashButton">🗑️ View Trash</button>
+<button id="csvButton">⬇️ Download CSV</button>
+<button id="backupButton">💾 Full Backup</button>
+<button id="activityButton">🕘 Activity History</button>
+</div>
 <div id="activity" class="card no-print hidden"></div>
-<div id="list"></div>
+</div>
 </main>
+<nav class="nav no-print">
+<button data-tab="home">🏠<br>Home</button>
+<button data-tab="customers">👥<br>Customers</button>
+<button data-tab="finance">💰<br>Finance</button>
+<button data-tab="more">⚙️<br>More</button>
+</nav>
 </section>
 <div id="quoteArea"></div>
 
@@ -213,19 +255,15 @@ async function load() {
     const result = await request("/api/admin/enquiries" + (trash ? "?trash=1" : ""));
     enquiries = result.enquiries;
 
-    if (!trash) {
-      $("totalCount").textContent = enquiries.length;
-      $("newCount").textContent = enquiries.filter(e => e.status === "New").length;
-      $("progressCount").textContent = enquiries.filter(e => PROGRESS.includes(e.status)).length;
-      $("confirmedCount").textContent = enquiries.filter(e => BOOKED.includes(e.status)).length;
-    }
-
     $("notice").textContent = "";
     $("reportBox").classList.toggle("hidden", trash);
+    fillDestinations();
+    $("listTitle").textContent = trash ? "🗑️ Trash" : "👥 Customers";
     $("view").parentElement.classList.toggle("hidden", trash);
     if (!trash) {
       renderReport();
       renderViewCounts();
+      renderHome();
       renderAlerts();
     }
     $("alerts").classList.toggle("hidden", trash);
@@ -248,10 +286,17 @@ function matchesView(e) {
 
   if (view === "today") return !!due && e.followup_date === today;
   if (view === "overdue") return !!due && e.followup_date < today;
+  if (view === "due") return !!due && e.followup_date <= today;
   if (view === "later") return !!due && e.followup_date > today;
+  if (view === "week") {
+    const limit = new Date(Date.parse(today) + 7 * 86400000).toISOString().slice(0, 10);
+    return booked && e.status !== "Trip Completed" && start >= today && start <= limit;
+  }
   if (view === "upcoming") return booked && e.status !== "Trip Completed" && start > today;
   if (view === "ongoing") return booked && e.status !== "Trip Completed" && start <= today && end >= today;
   if (view === "completed") return e.status === "Trip Completed";
+  if (view === "booked") return booked;
+  if (view === "pending") return booked && dueOf(e) > 0;
   if (view === "cancelled") return e.status === "Cancelled";
   return true;
 }
@@ -273,6 +318,8 @@ function filtered() {
 
   return enquiries.filter(e =>
     (!status || e.status === status) &&
+    (!$("destFilter").value || e.destination === $("destFilter").value) &&
+    (!$("monthFilter").value || String(e.departure_date || "").startsWith($("monthFilter").value)) &&
     (trash || matchesView(e)) &&
     [e.customer_name, e.mobile, e.destination].join(" ").toLowerCase().includes(text)
   );
@@ -549,55 +596,102 @@ function addChart(output, from, to) {
   });
 }
 
-function card(item) {
-  const box = el("article", undefined, "card");
-  box.appendChild(el("span", item.status, "badge"));
-  box.appendChild(el("strong", "#" + item.id + " " + item.customer_name));
+let openId = null;
 
+function statusColor(status) {
+  if (status === "New") return "sky";
+  if (["Contacted", "Follow-up", "Negotiating"].includes(status)) return "orange";
+  if (status === "Trip Completed") return "purple";
+  if (["Not Interested", "Cancelled"].includes(status)) return "grey";
+  return "green";
+}
+
+function details(item) {
+  const wrap = el("div");
   const filled = v => v != null && v !== "";
   const amount = v => filled(v) ? money(v) : "";
   const received = (item.advance_received || 0) + (item.balance_received || 0);
   const priced = filled(item.selling_price) && filled(item.cost_price);
-  const hasMoney = [item.selling_price, item.cost_price, item.advance_received, item.balance_received].some(filled);
 
-  addSection(box, "Customer", "blue", [
+  addSection(wrap, "Customer", "blue", [
     ["Name", item.customer_name], ["Mobile", item.mobile], ["Email", item.email]
   ]);
-  addSection(box, "Trip", "green", [
-    ["Destination", item.destination],
+  addSection(wrap, "Trip", "sky", [
+    ["Tour Type", item.tour_type], ["Destination", item.destination], ["Places", item.places],
     ["Travel", [item.departure_date, item.return_date].filter(Boolean).join(" to ")],
-    ["Places", item.places]
+    ["Duration", item.duration], ["Stay Plan", item.stay_plan]
   ]);
-  addSection(box, "Travellers and Room", "purple", [
+  addSection(wrap, "Travellers and Room", "purple", [
     ["Travellers", `${item.adults} Adult, ${item.children} Child, ${item.infants} Infant`],
-    ["Room", [item.rooms, item.room_category, item.duration].filter(Boolean).join(" | ")]
+    ["Children's Ages / Beds", item.child_details],
+    ["Rooms", [item.rooms, item.room_category].filter(Boolean).join(" | ")]
   ]);
-  addSection(box, "Dates", "orange", [
+  addSection(wrap, "Payment", "green", [
+    ["Selling", amount(item.selling_price)], ["Cost", amount(item.cost_price)],
+    ["Net Profit", priced ? money(item.selling_price - item.cost_price) : ""],
+    ["Received", money(received)],
+    ["Due", filled(item.selling_price) ? money(dueOf(item)) : ""]
+  ]);
+  addSection(wrap, "Dates", "orange", [
     ["Enquiry Date", indiaTime(item.created_at)],
-    ["Follow-up Date", item.followup_date],
-    ["Booking Date", item.booking_date]
+    ["Follow-up Date", item.followup_date], ["Booking Date", item.booking_date]
   ]);
-  if (hasMoney) {
-    addSection(box, "Payment", "yellow", [
-      ["Selling", amount(item.selling_price)],
-      ["Cost", amount(item.cost_price)],
-      ["Net Profit", priced ? money(item.selling_price - item.cost_price) : ""],
-      ["Received", money(received)],
-      ["Due", filled(item.selling_price) ? money(item.selling_price - received) : ""]
-    ]);
-  }
-  addSection(box, "Notes", "grey", [
-    ["Requirements", item.requirements],
-    ["Admin Notes", item.admin_notes],
+  addSection(wrap, "Notes", "grey", [
+    ["Requirements", item.requirements], ["Admin Notes", item.admin_notes],
     ["Contact History", item.contact_history]
   ]);
+  return wrap;
+}
+
+function card(item) {
+  const color = statusColor(item.status);
+  const box = el("article", undefined, "card stripe-" + color);
+  const open = openId === item.id;
+
+  box.appendChild(el("span", item.status, "badge " + color));
+  box.appendChild(el("strong", item.customer_name + "  #" + item.id));
+  box.appendChild(el("div", "📞 " + item.mobile));
+  box.appendChild(el("div", "📍 " + item.destination + "  |  📅 " + (item.departure_date || "-")));
+  box.appendChild(el("div", "👥 " + item.adults + " Adult, " + item.children + " Child, " + item.infants + " Infant"));
+  if (dueOf(item) > 0) box.appendChild(el("div", "Due: " + money(dueOf(item)), "red-text"));
+  if (BOOKED.includes(item.status) && (item.selling_price == null || item.cost_price == null)) {
+    box.appendChild(el("div", "⚠️ Selling or Cost Price missing", "red-text"));
+  }
 
   const actions = el("div", undefined, "actions");
   box.appendChild(actions);
 
+  if (!trash) {
+    const call = el("a", "📞 Call");
+    call.href = "tel:" + item.mobile;
+    actions.appendChild(call);
+    const chat = el("a", "💬 WhatsApp");
+    chat.href = "https://wa.me/" + waNumber(item.mobile);
+    chat.target = "_blank";
+    chat.rel = "noopener";
+    actions.appendChild(chat);
+  }
+
+  actionButton(actions, open ? "▲ Close" : "▼ Open", "primary", () => {
+    openId = open ? null : item.id;
+    render();
+  });
+
+  if (!open) return box;
+
+  const tools = el("div", undefined, "actions");
+  const panel = el("div");
+  const show = node => {
+    panel.textContent = "";
+    panel.appendChild(node);
+  };
+  box.appendChild(tools);
+  box.appendChild(panel);
+  show(details(item));
+
   if (trash) {
-    actionButton(actions, "Restore", "primary", b => act({ action: "restore", id: item.id }, b));
-    actionButton(actions, "Delete Forever", "danger", b => {
+    actionButton(tools, "Restore", "primary", b => act({ action: "restore", id: item.id }, b));
+    actionButton(tools, "Delete Forever", "danger", b => {
       if (confirm("Permanently delete " + item.customer_name + "? This cannot be undone.")) {
         act({ action: "delete", id: item.id }, b);
       }
@@ -605,56 +699,21 @@ function card(item) {
     return box;
   }
 
-  const call = el("a", "Call");
-  call.href = "tel:" + item.mobile;
-  actions.appendChild(call);
+  actionButton(tools, "Details", "", () => show(details(item)));
+  actionButton(tools, "✏️ Edit / Payment", "", () => show(editForm(item)));
+  actionButton(tools, "Messages", "", () => show(whatsappPanel(item)));
+  actionButton(tools, "Quotation", "", () => show(quoteForm(item)));
+  actionButton(tools, "Profile", "", () => show(customerProfile(item)));
 
   if (!BOOKED.includes(item.status)) {
-    actionButton(actions, "Approve", "primary", b => {
+    actionButton(tools, "✅ Approve", "primary", b => {
       if (confirm("Confirm booking for " + item.customer_name + "?")) {
         act({ action: "update", id: item.id, fields: { status: "Confirmed" } }, b);
       }
     });
   }
 
-  [["WhatsApp", whatsappPanel], ["Quotation", quoteForm]].forEach(([label, build]) => {
-    let panel = null;
-    actionButton(actions, label, "", () => {
-      if (panel) {
-        panel.remove();
-        panel = null;
-      } else {
-        panel = build(item);
-        box.appendChild(panel);
-      }
-    });
-  });
-
-  let profile = null;
-
-  actionButton(actions, "Customer Profile", "", () => {
-    if (profile) {
-      profile.remove();
-      profile = null;
-    } else {
-      profile = customerProfile(item);
-      box.appendChild(profile);
-    }
-  });
-
-  let form = null;
-
-  actionButton(actions, "Edit / Status / Notes", "", () => {
-    if (form) {
-      form.remove();
-      form = null;
-    } else {
-      form = editForm(item);
-      box.appendChild(form);
-    }
-  });
-
-  actionButton(actions, "Delete", "danger", b => {
+  actionButton(tools, "🗑️ Remove", "danger", b => {
     const warning = BOOKED.includes(item.status) ? " Its amounts will be removed from the report." : "";
     if (confirm("Move " + item.customer_name + " to Trash?" + warning)) {
       act({ action: "trash", id: item.id }, b);
@@ -662,6 +721,67 @@ function card(item) {
   });
 
   return box;
+}
+
+function showPage(name) {
+  document.querySelectorAll(".page").forEach(p => p.classList.toggle("hidden", p.dataset.page !== name));
+  document.querySelectorAll("[data-tab]").forEach(b => b.classList.toggle("active", b.dataset.tab === name));
+  window.scrollTo(0, 0);
+}
+
+function resetFilters() {
+  ["search", "filter", "destFilter", "monthFilter", "view"].forEach(id => { $(id).value = ""; });
+}
+
+function fillDestinations() {
+  const select = $("destFilter");
+  const current = select.value;
+  select.textContent = "";
+  const all = el("option", "All destinations");
+  all.value = "";
+  select.appendChild(all);
+  [...new Set(enquiries.map(e => e.destination))].sort().forEach(name => select.appendChild(el("option", name)));
+  select.value = current;
+}
+
+function renderHome() {
+  const count = view => {
+    const old = $("view").value;
+    $("view").value = view;
+    const total = enquiries.filter(matchesView).length;
+    $("view").value = old;
+    return total;
+  };
+  const month = todayIndia().slice(0, 7);
+  const profit = enquiries.filter(e => BOOKED.includes(e.status) &&
+    String(e.booking_date || e.created_at || "").startsWith(month) &&
+    e.selling_price != null && e.cost_price != null)
+    .reduce((sum, e) => sum + e.selling_price - e.cost_price, 0);
+  const pending = enquiries.filter(e => BOOKED.includes(e.status)).reduce((sum, e) => sum + dueOf(e), 0);
+
+  $("tiles").textContent = "";
+  [
+    ["sky", "New Enquiries", enquiries.filter(e => e.status === "New").length, "", "New"],
+    ["orange", "Follow-ups Due", count("due"), "due"],
+    ["purple", "Trips in 7 Days", count("week"), "week"],
+    ["red", "Pending Payments", money(pending), "pending"],
+    ["green", "This Month's Profit", money(profit), null],
+    ["blue", "Total Bookings", count("booked"), "booked"],
+    ["grey", "Total Enquiries", enquiries.length, ""]
+  ].forEach(([color, label, value, view, status]) => {
+    const tile = el("button", undefined, "tile t-" + color);
+    tile.appendChild(el("span", label));
+    tile.appendChild(el("b", String(value)));
+    tile.addEventListener("click", () => {
+      if (view === null) return showPage("finance");
+      resetFilters();
+      $("view").value = view;
+      $("filter").value = status || "";
+      render();
+      showPage("customers");
+    });
+    $("tiles").appendChild(tile);
+  });
 }
 
 function render() {
@@ -864,6 +984,22 @@ $("logoutButton").addEventListener("click", async () => {
   }
 });
 
+document.querySelectorAll("[data-tab]").forEach(button => {
+  button.addEventListener("click", () => {
+    showPage(button.dataset.tab);
+    if (trash && button.dataset.tab !== "more") $("trashButton").click();
+  });
+});
+$("trashButton").addEventListener("click", () => {
+  showPage("customers");
+  resetFilters();
+});
+["destFilter", "monthFilter"].forEach(id => $(id).addEventListener("change", render));
+$("clearButton").addEventListener("click", () => {
+  resetFilters();
+  render();
+});
+showPage("home");
 STATUSES.forEach(s => $("filter").appendChild(el("option", s)));
 ["period", "fromDate", "toDate"].forEach(id => $(id).addEventListener("change", renderReport));
 $("view").addEventListener("change", render);
@@ -881,7 +1017,7 @@ $("refreshButton").addEventListener("click", load);
 $("csvButton").addEventListener("click", downloadCsv);
 $("trashButton").addEventListener("click", () => {
   trash = !trash;
-  $("trashButton").textContent = trash ? "Back to Enquiries" : "View Trash";
+  $("trashButton").textContent = trash ? "↩ Back to Customers" : "🗑️ View Trash";
   enquiries = [];
   $("list").textContent = "";
   load();
