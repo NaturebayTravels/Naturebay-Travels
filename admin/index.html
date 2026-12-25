@@ -138,12 +138,29 @@ main{padding-bottom:90px}
 
 <div class="page hidden" data-page="finance">
 <h3>💰 Finance</h3>
+<div class="card no-print">
+<strong>🧾 Business Expenses</strong>
+<form id="expenseForm">
+<label>Date<input type="date" name="spent_on" id="expDate" required></label>
+<label>Category<select name="category" id="expCategory"></select></label>
+<label id="newCategoryBox" class="hidden">New Category Name<input id="expNew" maxlength="50" placeholder="Example: Electricity"></label>
+<label>Amount (₹)<input type="number" name="amount" id="expAmount" min="0.01" step="0.01" required></label>
+<label>Note (optional)<input name="note" id="expNote" maxlength="200"></label>
+<button class="primary full" id="expSave" type="submit">➕ Add Expense</button>
+<button id="expCancel" type="button" class="hidden">Cancel Edit</button>
+</form>
+<button id="removeCategory" type="button" class="danger">Remove selected category</button>
+<div id="expenseList"></div>
+</div>
 <div id="payments" class="no-print"></div>
 <div class="card" id="reportBox">
 <strong>Profit Report</strong>
 <select id="period">
+<option value="month">This Month</option>
 <option value="1">Last 1 Month</option>
+<option value="3">Last 3 Months</option>
 <option value="6">Last 6 Months</option>
+<option value="year">This Year</option>
 <option value="12">Last 1 Year</option>
 <option value="24">Last 2 Years</option>
 <option value="1200">All Time</option>
@@ -254,6 +271,7 @@ async function load() {
   try {
     const result = await request("/api/admin/enquiries" + (trash ? "?trash=1" : ""));
     enquiries = result.enquiries;
+    if (!trash) await loadExpenses();
 
     $("notice").textContent = "";
     $("reportBox").classList.toggle("hidden", trash);
@@ -807,6 +825,85 @@ function renderPayments() {
     : [["Status", "No payments yet"]]);
 }
 
+let expenses = [];
+let categories = [];
+let editingExpense = null;
+
+async function loadExpenses() {
+  const result = await request("/api/admin/expenses");
+  expenses = result.expenses;
+  categories = result.categories;
+  fillCategories($("expCategory").value);
+}
+
+function fillCategories(selected) {
+  const select = $("expCategory");
+  select.textContent = "";
+  categories.forEach(name => select.appendChild(el("option", name)));
+  const add = el("option", "➕ Add new category");
+  add.value = "__new";
+  select.appendChild(add);
+  select.value = categories.includes(selected) || selected === "__new" ? selected : categories[0] || "__new";
+  $("newCategoryBox").classList.toggle("hidden", select.value !== "__new");
+}
+
+function resetExpenseForm() {
+  editingExpense = null;
+  ["expAmount", "expNote", "expNew"].forEach(id => { $(id).value = ""; });
+  $("expDate").value = todayIndia();
+  $("expSave").textContent = "➕ Add Expense";
+  $("expCancel").classList.add("hidden");
+}
+
+async function saveExpense(body, button) {
+  button.disabled = true;
+  try {
+    await request("/api/admin/expenses", body);
+    resetExpenseForm();
+    await load();
+    $("notice").textContent = "Saved successfully.";
+  } catch (error) {
+    alert(error.message);
+  }
+  button.disabled = false;
+}
+
+function renderExpenses(rows) {
+  const list = $("expenseList");
+  list.textContent = "";
+  const totals = new Map();
+  rows.forEach(x => totals.set(x.category, (totals.get(x.category) || 0) + x.amount));
+
+  addSection(list, "Total by category (selected period)", "orange", totals.size
+    ? [...totals].map(([name, total]) => [name, money(total)])
+    : [["Status", "No expenses in this period"]]);
+
+  rows.forEach(x => {
+    const row = el("div", undefined, "box grey");
+    row.appendChild(el("b", x.category + " | " + money(x.amount) + " | " + x.spent_on));
+    if (x.note) row.appendChild(el("div", x.note));
+    const actions = el("div", undefined, "actions");
+    actionButton(actions, "Edit", "", () => {
+      editingExpense = x.id;
+      if (!categories.includes(x.category)) categories.push(x.category);
+      fillCategories(x.category);
+      $("expDate").value = x.spent_on;
+      $("expAmount").value = x.amount;
+      $("expNote").value = x.note || "";
+      $("expSave").textContent = "Save Changes";
+      $("expCancel").classList.remove("hidden");
+      $("expAmount").focus();
+    });
+    actionButton(actions, "Delete", "danger", b => {
+      if (confirm("Delete this expense: " + x.category + " " + money(x.amount) + "?")) {
+        saveExpense({ action: "delete", id: x.id }, b);
+      }
+    });
+    row.appendChild(actions);
+    list.appendChild(row);
+  });
+}
+
 function showPage(name) {
   document.querySelectorAll(".page").forEach(p => p.classList.toggle("hidden", p.dataset.page !== name));
   document.querySelectorAll("[data-tab]").forEach(b => b.classList.toggle("active", b.dataset.tab === name));
@@ -843,13 +940,16 @@ function renderHome() {
     .reduce((sum, e) => sum + e.selling_price - e.cost_price, 0);
   const pending = enquiries.filter(e => BOOKED.includes(e.status)).reduce((sum, e) => sum + dueOf(e), 0);
 
+  const monthExpense = expenses.filter(x => x.spent_on.startsWith(month))
+    .reduce((sum, x) => sum + x.amount, 0);
+
   $("tiles").textContent = "";
   [
     ["sky", "New Enquiries", enquiries.filter(e => e.status === "New").length, "", "New"],
     ["orange", "Follow-ups Due", count("due"), "due"],
     ["purple", "Trips in 7 Days", count("week"), "week"],
     ["red", "Pending Payments", money(pending), "pending"],
-    ["green", "This Month's Profit", money(profit), null],
+    ["green", "This Month's Real Profit", money(profit - monthExpense), null],
     ["blue", "Total Bookings", count("booked"), "booked"],
     ["grey", "Total Enquiries", enquiries.length, ""]
   ].forEach(([color, label, value, view, status]) => {
@@ -898,7 +998,10 @@ function renderReport() {
   const custom = period === "custom";
   $("customDates").classList.toggle("hidden", !custom);
 
-  const from = custom ? $("fromDate").value : monthsAgo(Number(period));
+  const from = custom ? $("fromDate").value
+    : period === "month" ? todayIndia().slice(0, 7) + "-01"
+    : period === "year" ? todayIndia().slice(0, 4) + "-01-01"
+    : monthsAgo(Number(period));
   const to = custom ? $("toDate").value : todayIndia();
   const output = $("report");
   output.textContent = "";
@@ -932,8 +1035,16 @@ function renderReport() {
       " booking(s) without Selling or Cost Price are not in Sales, Cost and Profit."));
   }
 
+  const spent = expenses.filter(x => x.spent_on >= from && x.spent_on <= to);
+  const business = sum(spent, x => x.amount);
+  output.appendChild(el("div", "Business Expenses: " + money(business)));
+  output.appendChild(el("h4", "Real Profit: " +
+    money(sum(complete, e => e.selling_price - e.cost_price) - business)));
+  renderExpenses(spent);
+
   addChart(output, from, to);
   addTables(output, from, to);
+  spent.forEach(x => summaryRows.push(["Expense", x.spent_on + " " + x.category, "", "", "", -x.amount]));
 }
 
 // Totals grouped by destination, month or year.
@@ -1083,6 +1194,29 @@ $("clearButton").addEventListener("click", () => {
   resetFilters();
   render();
 });
+resetExpenseForm();
+$("expCategory").addEventListener("change", () => fillCategories($("expCategory").value));
+$("expCancel").addEventListener("click", resetExpenseForm);
+$("expenseForm").addEventListener("submit", event => {
+  event.preventDefault();
+  if ($("expSave").disabled) return;
+  const chosen = $("expCategory").value;
+  saveExpense({
+    action: editingExpense ? "update" : "add",
+    id: editingExpense,
+    spent_on: $("expDate").value,
+    category: chosen === "__new" ? $("expNew").value : chosen,
+    amount: $("expAmount").value,
+    note: $("expNote").value
+  }, $("expSave"));
+});
+$("removeCategory").addEventListener("click", () => {
+  const name = $("expCategory").value;
+  if (name === "__new") return alert("Choose a category first.");
+  if (confirm("Remove category " + name + "? Saved expenses will stay.")) {
+    saveExpense({ action: "remove_category", name }, $("removeCategory"));
+  }
+});
 showPage("home");
 STATUSES.forEach(s => $("filter").appendChild(el("option", s)));
 ["period", "fromDate", "toDate"].forEach(id => $(id).addEventListener("change", renderReport));
@@ -1170,11 +1304,11 @@ $("activityButton").addEventListener("click", async () => {
 
   try {
     const result = await request("/api/admin/enquiries?activity=1");
-    const names = { update: "Edited", trash: "Moved to Trash", restore: "Restored", delete: "Deleted forever", payment_add: "Payment added", payment_delete: "Payment deleted" };
+    const names = { update: "Edited", trash: "Moved to Trash", restore: "Restored", delete: "Deleted forever", payment_add: "Payment added", payment_delete: "Payment deleted", expense_add: "Expense added", expense_update: "Expense edited", expense_delete: "Expense deleted" };
     panel.textContent = "";
     panel.appendChild(el("strong", "Activity History (last 100)"));
     result.activity.forEach(a => {
-      panel.appendChild(el("div", indiaTime(a.at) + " | #" + a.enquiry_id + " " +
+      panel.appendChild(el("div", indiaTime(a.at) + " | " + (a.enquiry_id ? "#" + a.enquiry_id : "Expense") + " " +
         (names[a.action] || a.action) + (a.details ? " (" + a.details + ")" : "")));
     });
     if (!result.activity.length) panel.appendChild(el("div", "No activity yet."));
@@ -1187,6 +1321,9 @@ $("activityButton").addEventListener("click", async () => {
 $("backupButton").addEventListener("click", async () => {
   try {
     const data = await request("/api/admin/enquiries?backup=1");
+    await loadExpenses();
+    data.expenses = expenses;
+    data.expense_categories = categories;
     const link = el("a");
     link.href = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: "application/json" }));
     link.download = "naturebay-full-backup-" + todayIndia() + ".json";
