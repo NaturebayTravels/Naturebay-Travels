@@ -97,6 +97,26 @@ async function ensureColumns(db) {
   }
 }
 
+async function ensureActivityTable(db) {
+  await db.prepare(
+    "CREATE TABLE IF NOT EXISTS activity_log " +
+    "(id INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT DEFAULT CURRENT_TIMESTAMP, " +
+    "action TEXT NOT NULL, enquiry_id INTEGER, details TEXT)"
+  ).run();
+}
+
+// The log keeps only IDs, field names and status, not customer details.
+async function logActivity(db, action, id, details) {
+  try {
+    await ensureActivityTable(db);
+    await db.prepare(
+      "INSERT INTO activity_log (action, enquiry_id, details) VALUES (?, ?, ?)"
+    ).bind(action, id, details).run();
+  } catch (error) {
+    console.error("Activity log error:", error);
+  }
+}
+
 export async function onRequestGet({ request, env }) {
   try {
     if (!(await isAdmin(request, env))) {
@@ -105,7 +125,27 @@ export async function onRequestGet({ request, env }) {
 
     await ensureColumns(env.DB);
 
-    const trash = new URL(request.url).searchParams.get("trash") === "1";
+    const params = new URL(request.url).searchParams;
+    const trash = params.get("trash") === "1";
+
+    if (params.get("activity") === "1" || params.get("backup") === "1") {
+      await ensureActivityTable(env.DB);
+      const backup = params.get("backup") === "1";
+      const log = await env.DB.prepare(
+        "SELECT * FROM activity_log ORDER BY id DESC" + (backup ? "" : " LIMIT 100")
+      ).all();
+
+      if (!backup) return json({ success: true, activity: log.results });
+
+      const all = await env.DB.prepare("SELECT * FROM enquiries ORDER BY id").all();
+
+      return json({
+        success: true,
+        created_at: new Date().toISOString(),
+        enquiries: all.results.map(({ submission_token, ...item }) => item),
+        activity: log.results
+      });
+    }
 
     const result = await env.DB.prepare(
       "SELECT * FROM enquiries WHERE deleted_at IS " +
@@ -149,6 +189,8 @@ export async function onRequestPost({ request, env }) {
     await ensureColumns(env.DB);
 
     let statement;
+    let details = "";
+    let before = null;
 
     if (data.action === "trash") {
       statement = env.DB.prepare(
@@ -239,6 +281,15 @@ export async function onRequestPost({ request, env }) {
 
       if (!columns.length) return fail("Nothing to update.");
 
+      before = await env.DB.prepare("SELECT * FROM enquiries WHERE id = ?")
+        .bind(id).first();
+      const changed = columns.map((name, i) => [name, values[i]])
+        .filter(([name, value]) => String(before?.[name] ?? "") !== String(value ?? ""));
+
+      details = changed.map(([name, value]) =>
+        name === "status" ? "status: " + value : name
+      ).join(", ");
+
       statement = env.DB.prepare(
         "UPDATE enquiries SET " +
         columns.map(name => name + " = ?").join(", ") +
@@ -259,6 +310,10 @@ export async function onRequestPost({ request, env }) {
         "WHERE id = ? AND status IN (" + BOOKED + ") " +
         "AND (booking_date IS NULL OR booking_date = '')"
       ).bind(id).run();
+    }
+
+    if (data.action !== "update" || details) {
+      await logActivity(env.DB, data.action, id, details);
     }
 
     return json({ success: true });
