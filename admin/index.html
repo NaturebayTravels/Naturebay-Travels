@@ -138,6 +138,7 @@ main{padding-bottom:90px}
 
 <div class="page hidden" data-page="finance">
 <h3>💰 Finance</h3>
+<div id="payments" class="no-print"></div>
 <div class="card" id="reportBox">
 <strong>Profit Report</strong>
 <select id="period">
@@ -183,7 +184,7 @@ main{padding-bottom:90px}
 <script>
 "use strict";
 
-const STATUSES = ["New","Contacted","Follow-up","Negotiating","Confirmed","Advance Paid","Fully Paid","Trip Completed","Not Interested","Cancelled"];
+const STATUSES = ["New","Contacted","Follow-up","Negotiating","Confirmed","Trip Completed","Not Interested","Cancelled"];
 const BOOKED = ["Confirmed","Advance Paid","Fully Paid","Trip Completed"];
 const PROGRESS = ["Contacted","Follow-up","Negotiating"];
 const FIELDS = [
@@ -191,7 +192,6 @@ const FIELDS = [
   ["contact_note","Add Contact Note (what was discussed)","textarea"],
   ["admin_notes","Admin Notes","textarea"],
   ["selling_price","Selling Price (₹)","money"], ["cost_price","Cost Price (₹)","money"],
-  ["advance_received","Advance Received (₹)","money"], ["balance_received","Later Payments Received (₹)","money"],
   ["booking_date","Booking Date","date"],
   ["customer_name","Customer Name"], ["mobile","Mobile","tel"],
   ["email","Email","email"], ["destination","Destination"],
@@ -264,6 +264,7 @@ async function load() {
       renderReport();
       renderViewCounts();
       renderHome();
+      renderPayments();
       renderAlerts();
     }
     $("alerts").classList.toggle("hidden", trash);
@@ -597,6 +598,7 @@ function addChart(output, from, to) {
 }
 
 let openId = null;
+let openTab = "";
 
 function statusColor(status) {
   if (status === "New") return "sky";
@@ -650,6 +652,7 @@ function card(item) {
 
   box.appendChild(el("span", item.status, "badge " + color));
   box.appendChild(el("strong", item.customer_name + "  #" + item.id));
+  if (BOOKED.includes(item.status)) box.appendChild(el("div", "💰 " + paymentStatus(item)));
   box.appendChild(el("div", "📞 " + item.mobile));
   box.appendChild(el("div", "📍 " + item.destination + "  |  📅 " + (item.departure_date || "-")));
   box.appendChild(el("div", "👥 " + item.adults + " Adult, " + item.children + " Child, " + item.infants + " Infant"));
@@ -674,6 +677,7 @@ function card(item) {
 
   actionButton(actions, open ? "▲ Close" : "▼ Open", "primary", () => {
     openId = open ? null : item.id;
+    openTab = "";
     render();
   });
 
@@ -687,7 +691,7 @@ function card(item) {
   };
   box.appendChild(tools);
   box.appendChild(panel);
-  show(details(item));
+  show(openTab === "payment" && !trash ? paymentPanel(item) : details(item));
 
   if (trash) {
     actionButton(tools, "Restore", "primary", b => act({ action: "restore", id: item.id }, b));
@@ -700,7 +704,8 @@ function card(item) {
   }
 
   actionButton(tools, "Details", "", () => show(details(item)));
-  actionButton(tools, "✏️ Edit / Payment", "", () => show(editForm(item)));
+  actionButton(tools, "💰 Payment", "", () => show(paymentPanel(item)));
+  actionButton(tools, "✏️ Edit", "", () => show(editForm(item)));
   actionButton(tools, "Messages", "", () => show(whatsappPanel(item)));
   actionButton(tools, "Quotation", "", () => show(quoteForm(item)));
   actionButton(tools, "Profile", "", () => show(customerProfile(item)));
@@ -721,6 +726,85 @@ function card(item) {
   });
 
   return box;
+}
+
+function paymentStatus(e) {
+  const received = (e.advance_received || 0) + (e.balance_received || 0);
+  if (!received) return "Unpaid";
+  return e.selling_price != null && dueOf(e) === 0 ? "Fully Paid" : "Advance Paid";
+}
+
+function paymentPanel(item) {
+  const panel = el("div");
+  const received = (item.advance_received || 0) + (item.balance_received || 0);
+
+  addSection(panel, "Payment Summary", "green", [
+    ["Payment Status", paymentStatus(item)],
+    ["Selling", item.selling_price == null ? "Not entered (use Edit)" : money(item.selling_price)],
+    ["Received", money(received)],
+    ["Due", item.selling_price == null ? "" : money(dueOf(item))]
+  ]);
+
+  (item.payments || []).forEach(p => {
+    const row = el("div", undefined, "box grey");
+    row.appendChild(el("b", money(p.amount) + " | " + p.mode + " | " + p.paid_on));
+    if (p.note) row.appendChild(el("div", p.note));
+    actionButton(row, "Delete Entry", "danger", b => {
+      if (confirm("Delete payment of " + money(p.amount) + "?")) {
+        openTab = "payment";
+        act({ action: "payment_delete", id: item.id, payment_id: p.id }, b);
+      }
+    });
+    panel.appendChild(row);
+  });
+
+  const form = el("form", undefined, "edit");
+  const field = (label, name, node) => {
+    node.name = name;
+    const wrap = el("label", label);
+    wrap.appendChild(node);
+    form.appendChild(wrap);
+    return node;
+  };
+  const amount = field("Amount (₹)", "amount", el("input"));
+  amount.type = "number";
+  amount.min = "0.01";
+  amount.step = "0.01";
+  amount.required = true;
+  const date = field("Payment Date", "paid_on", el("input"));
+  date.type = "date";
+  date.value = todayIndia();
+  date.required = true;
+  const mode = field("Mode", "mode", el("select"));
+  ["Cash", "UPI", "Bank", "Card", "Other"].forEach(m => mode.appendChild(el("option", m)));
+  field("Note (optional)", "note", el("input")).maxLength = 200;
+
+  const save = el("button", "➕ Add Payment", "primary full");
+  save.type = "submit";
+  form.appendChild(save);
+  form.addEventListener("submit", event => {
+    event.preventDefault();
+    if (save.disabled) return;
+    const data = Object.fromEntries(new FormData(form));
+    if (item.selling_price != null && Number(data.amount) > dueOf(item) &&
+        !confirm("This is more than the due amount. Save anyway?")) return;
+    openTab = "payment";
+    act({ action: "payment_add", id: item.id, ...data }, save);
+  });
+  panel.appendChild(form);
+  return panel;
+}
+
+// Latest payments from all customers, shown on the Finance page.
+function renderPayments() {
+  const box = $("payments");
+  box.textContent = "";
+  const rows = enquiries.flatMap(e => (e.payments || []).map(p => [p, e]))
+    .sort((a, b) => b[0].paid_on.localeCompare(a[0].paid_on) || b[0].id - a[0].id)
+    .slice(0, 20);
+  addSection(box, "Latest 20 Payments", "green", rows.length
+    ? rows.map(([p, e]) => [p.paid_on, e.customer_name + " | " + money(p.amount) + " | " + p.mode])
+    : [["Status", "No payments yet"]]);
 }
 
 function showPage(name) {
@@ -926,7 +1010,7 @@ function saveCsv(rows, name) {
 function downloadCsv() {
   if (!enquiries.length) return alert("No data to download.");
 
-  const keys = Object.keys(enquiries[0]);
+  const keys = Object.keys(enquiries[0]).filter(k => k !== "payments" && k !== "advance_received");
   const cell = value => {
     let text = String(value ?? "");
     if (/^[=+\-@\t\r]/.test(text)) text = "'" + text;
@@ -1086,7 +1170,7 @@ $("activityButton").addEventListener("click", async () => {
 
   try {
     const result = await request("/api/admin/enquiries?activity=1");
-    const names = { update: "Edited", trash: "Moved to Trash", restore: "Restored", delete: "Deleted forever" };
+    const names = { update: "Edited", trash: "Moved to Trash", restore: "Restored", delete: "Deleted forever", payment_add: "Payment added", payment_delete: "Payment deleted" };
     panel.textContent = "";
     panel.appendChild(el("strong", "Activity History (last 100)"));
     result.activity.forEach(a => {
