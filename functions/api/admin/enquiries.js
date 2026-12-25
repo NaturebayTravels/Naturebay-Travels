@@ -4,7 +4,7 @@ const encoder = new TextEncoder();
 
 const STATUSES = [
   "New", "Contacted", "Follow-up", "Negotiating", "Confirmed",
-  "Advance Paid", "Fully Paid", "Trip Completed", "Not Interested", "Cancelled"
+  "Trip Completed", "Not Interested", "Cancelled"
 ];
 
 const TEXT_LIMITS = {
@@ -12,7 +12,9 @@ const TEXT_LIMITS = {
   departure_date: 10, return_date: 10, booking_date: 10, followup_date: 10, requirements: 5000, admin_notes: 5000
 };
 
-const MONEY = ["selling_price", "cost_price", "advance_received", "balance_received"];
+const MONEY = ["selling_price", "cost_price"];
+const PAID_COLUMNS = ["advance_received", "balance_received"];
+const MODES = ["Cash", "UPI", "Bank", "Card", "Other"];
 const BOOKED = "'Confirmed','Advance Paid','Fully Paid','Trip Completed'";
 
 const NUMBER_LIMITS = { adults: [1, 50], children: [0, 50], infants: [0, 20] };
@@ -87,7 +89,7 @@ async function ensureColumns(db) {
 
   const wanted = [
     ["admin_notes", "TEXT"], ["followup_date", "TEXT"], ["contact_history", "TEXT"], ["deleted_at", "TEXT"], ["booking_date", "TEXT"],
-    ...MONEY.map(name => [name, "REAL"])
+    ...[...MONEY, ...PAID_COLUMNS].map(name => [name, "REAL"])
   ];
 
   for (const [name, type] of wanted) {
@@ -95,6 +97,44 @@ async function ensureColumns(db) {
       await db.prepare(`ALTER TABLE enquiries ADD COLUMN ${name} ${type}`).run();
     }
   }
+}
+
+// Creates the payment table and moves older advance amounts into it once.
+async function ensurePayments(db) {
+  await db.prepare(
+    "CREATE TABLE IF NOT EXISTS payments (id INTEGER PRIMARY KEY AUTOINCREMENT, " +
+    "enquiry_id INTEGER NOT NULL, paid_on TEXT NOT NULL, amount REAL NOT NULL, " +
+    "mode TEXT, note TEXT, created_at TEXT DEFAULT CURRENT_TIMESTAMP)"
+  ).run();
+
+  const old = column =>
+    "SELECT id, COALESCE(NULLIF(booking_date, ''), date(created_at), date('now')), " +
+    column + ", 'Other', 'Old " + (column === "advance_received" ? "advance" : "later payment") +
+    "' FROM enquiries e WHERE " + column + " > 0 " +
+    "AND NOT EXISTS (SELECT 1 FROM payments p WHERE p.enquiry_id = e.id)";
+
+  await db.batch([
+    db.prepare(
+      "INSERT INTO payments (enquiry_id, paid_on, amount, mode, note) " +
+      old("advance_received") + " UNION ALL " + old("balance_received")
+    ),
+    db.prepare(
+      "UPDATE enquiries SET advance_received = NULL, balance_received = " +
+      "(SELECT SUM(amount) FROM payments p WHERE p.enquiry_id = enquiries.id) " +
+      "WHERE advance_received IS NOT NULL"
+    ),
+    db.prepare(
+      "UPDATE enquiries SET status = 'Confirmed' WHERE status IN ('Advance Paid', 'Fully Paid')"
+    )
+  ]);
+}
+
+// The total on the enquiry always equals the sum of its payment entries.
+function totalStatement(db, id) {
+  return db.prepare(
+    "UPDATE enquiries SET advance_received = NULL, balance_received = " +
+    "(SELECT SUM(amount) FROM payments WHERE enquiry_id = ?) WHERE id = ?"
+  ).bind(id, id);
 }
 
 async function ensureActivityTable(db) {
@@ -124,6 +164,7 @@ export async function onRequestGet({ request, env }) {
     }
 
     await ensureColumns(env.DB);
+    await ensurePayments(env.DB);
 
     const params = new URL(request.url).searchParams;
     const trash = params.get("trash") === "1";
@@ -143,7 +184,8 @@ export async function onRequestGet({ request, env }) {
         success: true,
         created_at: new Date().toISOString(),
         enquiries: all.results.map(({ submission_token, ...item }) => item),
-        activity: log.results
+        activity: log.results,
+        payments: (await env.DB.prepare("SELECT * FROM payments ORDER BY id").all()).results
       });
     }
 
@@ -153,8 +195,15 @@ export async function onRequestGet({ request, env }) {
       " ORDER BY id DESC"
     ).all();
 
+    const paid = await env.DB.prepare(
+      "SELECT * FROM payments ORDER BY paid_on, id"
+    ).all();
+
     const enquiries = result.results.map(
-      ({ submission_token, ...item }) => item
+      ({ submission_token, ...item }) => ({
+        ...item,
+        payments: paid.results.filter(p => p.enquiry_id === item.id)
+      })
     );
 
     return json({ success: true, count: enquiries.length, enquiries });
@@ -187,6 +236,47 @@ export async function onRequestPost({ request, env }) {
     if (!Number.isInteger(id) || id < 1) return fail("Invalid enquiry ID.");
 
     await ensureColumns(env.DB);
+    await ensurePayments(env.DB);
+
+    if (data.action === "payment_add" || data.action === "payment_delete") {
+      const enquiry = await env.DB.prepare(
+        "SELECT id FROM enquiries WHERE id = ? AND deleted_at IS NULL"
+      ).bind(id).first();
+
+      if (!enquiry) return fail("Enquiry not found.", 404);
+
+      let change;
+      let note;
+
+      if (data.action === "payment_add") {
+        const amount = Number(data.amount);
+        const paidOn = String(data.paid_on || "");
+        const text = String(data.note || "").trim();
+
+        if (!(amount > 0 && amount <= 1000000000)) return fail("Enter a valid amount.");
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(paidOn)) return fail("Enter the payment date.");
+        if (!MODES.includes(data.mode)) return fail("Choose a payment mode.");
+        if (text.length > 200) return fail("Note is too long.");
+
+        change = env.DB.prepare(
+          "INSERT INTO payments (enquiry_id, paid_on, amount, mode, note) VALUES (?, ?, ?, ?, ?)"
+        ).bind(id, paidOn, amount, data.mode, text);
+        note = amount + " " + data.mode;
+      } else {
+        const payment = await env.DB.prepare(
+          "SELECT id, amount, mode FROM payments WHERE id = ? AND enquiry_id = ?"
+        ).bind(Number(data.payment_id) || 0, id).first();
+
+        if (!payment) return fail("Payment not found.", 404);
+
+        change = env.DB.prepare("DELETE FROM payments WHERE id = ?").bind(payment.id);
+        note = payment.amount + " " + payment.mode;
+      }
+
+      await env.DB.batch([change, totalStatement(env.DB, id)]);
+      await logActivity(env.DB, data.action, id, note);
+      return json({ success: true });
+    }
 
     let statement;
     let details = "";
@@ -310,6 +400,10 @@ export async function onRequestPost({ request, env }) {
         "WHERE id = ? AND status IN (" + BOOKED + ") " +
         "AND (booking_date IS NULL OR booking_date = '')"
       ).bind(id).run();
+    }
+
+    if (data.action === "delete") {
+      await env.DB.prepare("DELETE FROM payments WHERE enquiry_id = ?").bind(id).run();
     }
 
     if (data.action !== "update" || details) {
