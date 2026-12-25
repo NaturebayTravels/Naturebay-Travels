@@ -120,8 +120,11 @@ header,.stats,.tools,#list,#notice,.no-print,main>label{display:none!important}
 <button id="refreshButton">Refresh</button>
 <button id="trashButton">View Trash</button>
 <button id="csvButton">Download CSV</button>
+<button id="backupButton">Full Backup</button>
+<button id="activityButton">Activity History</button>
 </div>
 <div id="notice" role="status"></div>
+<div id="activity" class="card no-print hidden"></div>
 <div id="list"></div>
 </main>
 </section>
@@ -694,7 +697,107 @@ $("trashButton").addEventListener("click", () => {
   load();
 });
 
-checkSession();
+// Auto logout after 15 minutes without any touch, typing or scrolling.
+const IDLE_LIMIT = 15 * 60 * 1000;
+const IDLE_KEY = "naturebay_last_active";
+let lastActive = Date.now();
+
+function readLastActive() {
+  try {
+    return Number(localStorage.getItem(IDLE_KEY)) || 0;
+  } catch (error) {
+    return 0;
+  }
+}
+
+function markActive() {
+  lastActive = Date.now();
+  try {
+    localStorage.setItem(IDLE_KEY, String(lastActive));
+  } catch (error) {}
+}
+
+function loggedIn() {
+  return !$("dashboardPage").classList.contains("hidden");
+}
+
+async function autoLogout() {
+  try {
+    const response = await fetch("/api/admin/logout", { method: "POST", credentials: "same-origin" });
+    if (!response.ok) throw new Error();
+    $("activity").classList.add("hidden");
+    showLogin("Logged out after 15 minutes without activity.");
+  } catch (error) {
+    $("notice").textContent = "Auto logout failed. Please press Logout.";
+  }
+}
+
+function checkIdle() {
+  if (loggedIn() && Date.now() - Math.max(lastActive, readLastActive()) > IDLE_LIMIT) {
+    autoLogout();
+    return true;
+  }
+  return false;
+}
+
+["pointerdown", "keydown", "scroll"].forEach(name => {
+  window.addEventListener(name, () => {
+    if (!checkIdle()) markActive();
+  }, { passive: true, capture: true });
+});
+setInterval(checkIdle, 30000);
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden) checkIdle();
+});
+$("loginButton").addEventListener("click", markActive);
+
+$("activityButton").addEventListener("click", async () => {
+  const panel = $("activity");
+  if (!panel.classList.contains("hidden")) {
+    panel.classList.add("hidden");
+    return;
+  }
+
+  try {
+    const result = await request("/api/admin/enquiries?activity=1");
+    const names = { update: "Edited", trash: "Moved to Trash", restore: "Restored", delete: "Deleted forever" };
+    panel.textContent = "";
+    panel.appendChild(el("strong", "Activity History (last 100)"));
+    result.activity.forEach(a => {
+      panel.appendChild(el("div", indiaTime(a.at) + " | #" + a.enquiry_id + " " +
+        (names[a.action] || a.action) + (a.details ? " (" + a.details + ")" : "")));
+    });
+    if (!result.activity.length) panel.appendChild(el("div", "No activity yet."));
+    panel.classList.remove("hidden");
+  } catch (error) {
+    alert(error.message);
+  }
+});
+
+$("backupButton").addEventListener("click", async () => {
+  try {
+    const data = await request("/api/admin/enquiries?backup=1");
+    const link = el("a");
+    link.href = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: "application/json" }));
+    link.download = "naturebay-full-backup-" + todayIndia() + ".json";
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+  } catch (error) {
+    alert(error.message);
+  }
+});
+
+// A saved session that has been idle too long is ended on opening the page.
+(async () => {
+  const stored = readLastActive();
+  if (stored && Date.now() - stored > IDLE_LIMIT) {
+    try {
+      await fetch("/api/admin/logout", { method: "POST", credentials: "same-origin" });
+    } catch (error) {}
+  }
+  markActive();
+  checkSession();
+})();
 </script>
 </body>
 </html>
