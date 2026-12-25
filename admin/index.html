@@ -502,9 +502,9 @@ function renderAlerts() {
   const dues = booked.filter(e => dueOf(e) > 0);
 
   addSection(box, "Trips in next 7 days (" + trips.length + ")", "orange",
-    trips.map(e => ["#" + e.id + " " + e.customer_name, e.destination + " | " + e.departure_date]));
+    trips.length ? trips.map(e => ["#" + e.id + " " + e.customer_name, e.destination + " | " + e.departure_date]) : [["Status", "No trips in the next 7 days"]]);
   addSection(box, "Pending payments (" + dues.length + ")", "yellow",
-    dues.map(e => ["#" + e.id + " " + e.customer_name, money(dueOf(e))]));
+    dues.length ? dues.map(e => ["#" + e.id + " " + e.customer_name, money(dueOf(e))]) : [["Status", "No pending payments"]]);
 }
 
 // Bars by destination for the selected report period.
