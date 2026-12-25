@@ -41,6 +41,14 @@ th,td{text-align:left;padding:6px;border-bottom:1px solid #edf0f5}
 header,.stats,.tools,#list,#notice,.no-print,main>label{display:none!important}
 .card{box-shadow:none}
 }
+.box{border:1px solid;border-left-width:5px;border-radius:9px;padding:8px 10px;margin-top:8px;clear:both}
+.box-title{font-weight:800;font-size:12px;text-transform:uppercase}
+.blue{background:#eef5ff;border-color:#3b82f6}
+.green{background:#edfbf1;border-color:#22a35a}
+.purple{background:#f5f0ff;border-color:#8b5cf6}
+.orange{background:#fff4ea;border-color:#f08a24}
+.yellow{background:#fffbe6;border-color:#d4a514}
+.grey{background:#f4f5f7;border-color:#8a94a6}
 .edit{border-top:1px solid #edf0f5;margin-top:12px}
 #notice{font-size:13px;color:#805d13;margin:10px 0}
 </style>
@@ -320,38 +328,93 @@ function editForm(item) {
   return form;
 }
 
+function addSection(parent, title, color, rows) {
+  const filledRows = rows.filter(row => row[1] != null && row[1] !== "");
+  if (!filledRows.length) return;
+
+  const section = el("div", undefined, "box " + color);
+  section.appendChild(el("div", title, "box-title"));
+  filledRows.forEach(([label, value]) => {
+    const line = el("div", undefined, "history");
+    line.appendChild(el("b", label + ": "));
+    line.appendChild(el("span", value));
+    section.appendChild(line);
+  });
+  parent.appendChild(section);
+}
+
+// The database saves time in UTC; show it as India time.
+function indiaTime(value) {
+  if (!value) return "";
+  const date = new Date(String(value).replace(" ", "T") + "Z");
+  if (Number.isNaN(date.getTime())) return value;
+  return date.toLocaleString("en-IN", { timeZone: "Asia/Kolkata", dateStyle: "medium", timeStyle: "short" });
+}
+
+// All enquiries with the same last 10 mobile digits belong to one customer.
+function customerProfile(item) {
+  const key = value => String(value || "").replace(/\D/g, "").slice(-10);
+  const all = enquiries.filter(e => key(e.mobile) === key(item.mobile));
+  const booked = all.filter(e => BOOKED.includes(e.status));
+  const total = list => list.reduce((sum, value) => sum + (value || 0), 0);
+  const profile = el("div", undefined, "profile");
+
+  addSection(profile, "Customer Profile", "blue", [
+    ["Total Enquiries", String(all.length)],
+    ["Total Bookings", String(booked.length)],
+    ["Total Spent", money(total(booked.map(e => e.selling_price)))],
+    ["Total Received", money(total(all.map(e => (e.advance_received || 0) + (e.balance_received || 0))))],
+    ["Destinations", [...new Set(all.map(e => e.destination))].join(", ")]
+  ]);
+  addSection(profile, "History", "grey", all.map(e => [
+    "#" + e.id,
+    [e.destination, e.departure_date, e.status].filter(Boolean).join(" | ")
+  ]));
+  return profile;
+}
+
 function card(item) {
   const box = el("article", undefined, "card");
   box.appendChild(el("span", item.status, "badge"));
   box.appendChild(el("strong", "#" + item.id + " " + item.customer_name));
 
-  [
-    ["Mobile", item.mobile],
-    ["Email", item.email],
+  const filled = v => v != null && v !== "";
+  const amount = v => filled(v) ? money(v) : "";
+  const received = (item.advance_received || 0) + (item.balance_received || 0);
+  const priced = filled(item.selling_price) && filled(item.cost_price);
+  const hasMoney = [item.selling_price, item.cost_price, item.advance_received, item.balance_received].some(filled);
+
+  addSection(box, "Customer", "blue", [
+    ["Name", item.customer_name], ["Mobile", item.mobile], ["Email", item.email]
+  ]);
+  addSection(box, "Trip", "green", [
     ["Destination", item.destination],
     ["Travel", [item.departure_date, item.return_date].filter(Boolean).join(" to ")],
+    ["Places", item.places]
+  ]);
+  addSection(box, "Travellers and Room", "purple", [
     ["Travellers", `${item.adults} Adult, ${item.children} Child, ${item.infants} Infant`],
-    ["Enquiry Date (UTC)", item.created_at],
-    ["Places", item.places],
-    ["Room", [item.rooms, item.room_category, item.duration].filter(Boolean).join(" | ")],
-    ["Requirements", item.requirements],
-    ["Notes", item.admin_notes],
+    ["Room", [item.rooms, item.room_category, item.duration].filter(Boolean).join(" | ")]
+  ]);
+  addSection(box, "Dates", "orange", [
+    ["Enquiry Date", indiaTime(item.created_at)],
     ["Follow-up Date", item.followup_date],
-    ["Contact History", item.contact_history]
-  ].forEach(([label, value]) => {
-    if (value) box.appendChild(el("div", label + ": " + value, label === "Contact History" ? "history" : ""));
-  });
-
-  if ([item.selling_price, item.cost_price, item.advance_received, item.balance_received].some(v => v != null)) {
-    const received = (item.advance_received || 0) + (item.balance_received || 0);
-    const show = v => v == null ? "Not entered" : money(v);
-    box.appendChild(el("div", "Selling: " + show(item.selling_price) + " | Cost: " + show(item.cost_price)));
-    if (item.selling_price != null && item.cost_price != null) {
-      box.appendChild(el("strong", "Net Profit: " + money(item.selling_price - item.cost_price)));
-    }
-    box.appendChild(el("div", "Received: " + money(received) +
-      (item.selling_price == null ? "" : " | Due: " + money(item.selling_price - received))));
+    ["Booking Date", item.booking_date]
+  ]);
+  if (hasMoney) {
+    addSection(box, "Payment", "yellow", [
+      ["Selling", amount(item.selling_price)],
+      ["Cost", amount(item.cost_price)],
+      ["Net Profit", priced ? money(item.selling_price - item.cost_price) : ""],
+      ["Received", money(received)],
+      ["Due", filled(item.selling_price) ? money(item.selling_price - received) : ""]
+    ]);
   }
+  addSection(box, "Notes", "grey", [
+    ["Requirements", item.requirements],
+    ["Admin Notes", item.admin_notes],
+    ["Contact History", item.contact_history]
+  ]);
 
   const actions = el("div", undefined, "actions");
   box.appendChild(actions);
@@ -377,6 +440,18 @@ function card(item) {
       }
     });
   }
+
+  let profile = null;
+
+  actionButton(actions, "Customer Profile", "", () => {
+    if (profile) {
+      profile.remove();
+      profile = null;
+    } else {
+      profile = customerProfile(item);
+      box.appendChild(profile);
+    }
+  });
 
   let form = null;
 
