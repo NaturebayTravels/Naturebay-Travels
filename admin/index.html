@@ -49,6 +49,13 @@ header,.stats,.tools,#list,#notice,.no-print,main>label{display:none!important}
 .orange{background:#fff4ea;border-color:#f08a24}
 .yellow{background:#fffbe6;border-color:#d4a514}
 .grey{background:#f4f5f7;border-color:#8a94a6}
+.bar{height:10px;border-radius:5px;margin-bottom:4px;print-color-adjust:exact;-webkit-print-color-adjust:exact}
+#quoteArea{display:none;padding:20px;line-height:1.5}
+@media print{
+body.quote>section{display:none!important}
+body.quote{background:#fff}
+body.quote #quoteArea{display:block}
+}
 .edit{border-top:1px solid #edf0f5;margin-top:12px}
 #notice{font-size:13px;color:#805d13;margin:10px 0}
 </style>
@@ -114,6 +121,7 @@ header,.stats,.tools,#list,#notice,.no-print,main>label{display:none!important}
 <option value="cancelled" data-label="Cancelled">Cancelled</option>
 </select>
 </label>
+<div id="alerts" class="no-print"></div>
 <div class="tools">
 <input id="search" type="search" placeholder="Search name, mobile, destination">
 <select id="filter"><option value="">All statuses</option></select>
@@ -128,6 +136,7 @@ header,.stats,.tools,#list,#notice,.no-print,main>label{display:none!important}
 <div id="list"></div>
 </main>
 </section>
+<div id="quoteArea"></div>
 
 <script>
 "use strict";
@@ -217,7 +226,9 @@ async function load() {
     if (!trash) {
       renderReport();
       renderViewCounts();
+      renderAlerts();
     }
+    $("alerts").classList.toggle("hidden", trash);
     render();
   } catch (error) {
     $("notice").textContent = error.message;
@@ -376,6 +387,168 @@ function customerProfile(item) {
   return profile;
 }
 
+function dueOf(e) {
+  if (e.selling_price == null) return 0;
+  return Math.max(0, e.selling_price - (e.advance_received || 0) - (e.balance_received || 0));
+}
+
+function waNumber(mobile) {
+  const digits = String(mobile || "").replace(/\D/g, "").replace(/^0+/, "");
+  return digits.length === 10 ? "91" + digits : digits;
+}
+
+function whatsappMessages(e) {
+  const hello = "Hello " + e.customer_name + ", this is Naturebay Travels. ";
+  const trip = e.destination + " trip" + (e.departure_date ? " on " + e.departure_date : "");
+  const list = [["Follow-up", hello + "We are following up on your enquiry for the " + trip + ". Please let us know a suitable time to talk."]];
+  if (BOOKED.includes(e.status)) {
+    list.push(["Booking Confirm", hello + "Your booking for the " + trip + " is confirmed. Thank you for choosing us."]);
+    if (dueOf(e) > 0) list.push(["Payment Due", hello + "A balance of " + money(dueOf(e)) + " is pending for your " + trip + ". Kindly arrange the payment."]);
+    list.push(["Before Trip", hello + "Your " + trip + " is coming up. Please keep your ID proofs ready and contact us for any help. Happy journey!"]);
+  }
+  return list;
+}
+
+function whatsappPanel(e) {
+  const panel = el("div", undefined, "actions");
+  whatsappMessages(e).forEach(([label, text]) => {
+    const link = el("a", label);
+    link.href = "https://wa.me/" + waNumber(e.mobile) + "?text=" + encodeURIComponent(text);
+    link.target = "_blank";
+    link.rel = "noopener";
+    panel.appendChild(link);
+  });
+  return panel;
+}
+
+const QUOTE_FIELDS = [
+  ["itinerary", "Day-wise Itinerary", "Day 1: \nDay 2: "],
+  ["hotel", "Hotel and Room", ""],
+  ["inclusions", "Inclusions", ""],
+  ["exclusions", "Exclusions", ""],
+  ["price", "Total Price (Rs)", ""],
+  ["payment", "Advance and Payment Terms", ""],
+  ["cancellation", "Cancellation Policy", ""],
+  ["validity", "Price Valid Until", ""]
+];
+
+// Drafts stay in this phone's browser only.
+function quoteForm(e) {
+  const form = el("form", undefined, "edit");
+  const key = "naturebay_quote_" + e.id;
+  let draft = {};
+  try {
+    draft = JSON.parse(localStorage.getItem(key)) || {};
+  } catch (error) {}
+
+  QUOTE_FIELDS.forEach(([name, label, hint]) => {
+    const wrap = el("label", label);
+    const input = el("textarea");
+    input.name = name;
+    input.rows = name === "itinerary" ? 6 : 2;
+    input.placeholder = hint;
+    input.value = draft[name] ?? (name === "price" && e.selling_price != null ? e.selling_price :
+      name === "hotel" ? [e.rooms + " room(s)", e.room_category].filter(Boolean).join(", ") : "");
+    wrap.appendChild(input);
+    form.appendChild(wrap);
+  });
+
+  const button = el("button", "Create Quotation PDF", "primary full");
+  button.type = "submit";
+  form.appendChild(button);
+
+  form.addEventListener("input", () => {
+    try {
+      localStorage.setItem(key, JSON.stringify(Object.fromEntries(new FormData(form))));
+    } catch (error) {}
+  });
+  form.addEventListener("submit", event => {
+    event.preventDefault();
+    printQuote(e, Object.fromEntries(new FormData(form)));
+  });
+  return form;
+}
+
+function printQuote(e, data) {
+  const area = $("quoteArea");
+  area.textContent = "";
+  area.appendChild(el("h2", "NATUREBAY TRAVELS"));
+  area.appendChild(el("div", "Cooch Behar, West Bengal | Naturebaytravels@gmail.com | WhatsApp +91 7797292244"));
+  area.appendChild(el("h3", "Tour Quotation"));
+  [
+    ["Date", todayIndia()], ["Customer", e.customer_name], ["Destination", e.destination],
+    ["Travel Date", [e.departure_date, e.return_date].filter(Boolean).join(" to ")],
+    ["Travellers", e.adults + " Adult, " + e.children + " Child, " + e.infants + " Infant"],
+    ...QUOTE_FIELDS.map(([name, label]) => [label, data[name]])
+  ].forEach(([label, value]) => {
+    if (!value) return;
+    const line = el("p", undefined, "history");
+    line.appendChild(el("b", label + ": "));
+    line.appendChild(el("span", value));
+    area.appendChild(line);
+  });
+  document.body.classList.add("quote");
+  window.print();
+}
+
+function renderAlerts() {
+  const box = $("alerts");
+  box.textContent = "";
+  const today = todayIndia();
+  const limit = new Date(Date.parse(today) + 7 * 86400000).toISOString().slice(0, 10);
+  const booked = enquiries.filter(e => BOOKED.includes(e.status));
+  const trips = booked.filter(e => e.status !== "Trip Completed" && e.departure_date >= today && e.departure_date <= limit)
+    .sort((a, b) => a.departure_date.localeCompare(b.departure_date));
+  const dues = booked.filter(e => dueOf(e) > 0);
+
+  addSection(box, "Trips in next 7 days (" + trips.length + ")", "orange",
+    trips.map(e => ["#" + e.id + " " + e.customer_name, e.destination + " | " + e.departure_date]));
+  addSection(box, "Pending payments (" + dues.length + ")", "yellow",
+    dues.map(e => ["#" + e.id + " " + e.customer_name, money(dueOf(e))]));
+}
+
+// Bars by destination for the selected report period.
+function addChart(output, from, to) {
+  const groups = new Map();
+  const inRange = date => date >= from && date <= to;
+
+  enquiries.forEach(e => {
+    const g = groups.get(e.destination) || { name: e.destination, asked: 0, won: 0, count: 0, priced: 0, sales: 0, profit: 0 };
+    groups.set(e.destination, g);
+    const created = String(e.created_at || "").slice(0, 10);
+    const booked = BOOKED.includes(e.status);
+    if (inRange(created)) {
+      g.asked++;
+      if (booked) g.won++;
+    }
+    if (booked && inRange(e.booking_date || created)) {
+      g.count++;
+      if (e.selling_price != null && e.cost_price != null) {
+        g.priced++;
+        g.sales += e.selling_price;
+        g.profit += e.selling_price - e.cost_price;
+      }
+    }
+  });
+
+  const rows = [...groups.values()].filter(g => g.asked || g.count).sort((a, b) => b.profit - a.profit);
+  const max = Math.max(1, ...rows.map(g => Math.max(g.sales, g.profit)));
+  output.appendChild(el("h4", "Destination Chart"));
+
+  rows.forEach(g => {
+    output.appendChild(el("b", g.name));
+    [["Profit", g.profit, "#22a35a"], ["Sales", g.sales, "#3b82f6"]].forEach(([label, value, color]) => {
+      output.appendChild(el("div", label + ": " + money(value)));
+      const bar = el("div", undefined, "bar");
+      bar.style.width = Math.max(0, value / max * 100) + "%";
+      bar.style.background = color;
+      output.appendChild(bar);
+    });
+    output.appendChild(el("div", "Booking: " + (g.asked ? Math.round(g.won / g.asked * 100) + "%" : "-") +
+      " | Average profit: " + (g.priced ? money(g.profit / g.priced) : "-")));
+  });
+}
+
 function card(item) {
   const box = el("article", undefined, "card");
   box.appendChild(el("span", item.status, "badge"));
@@ -443,6 +616,19 @@ function card(item) {
       }
     });
   }
+
+  [["WhatsApp", whatsappPanel], ["Quotation", quoteForm]].forEach(([label, build]) => {
+    let panel = null;
+    actionButton(actions, label, "", () => {
+      if (panel) {
+        panel.remove();
+        panel = null;
+      } else {
+        panel = build(item);
+        box.appendChild(panel);
+      }
+    });
+  });
 
   let profile = null;
 
@@ -542,6 +728,7 @@ function renderReport() {
       " booking(s) without Selling or Cost Price are not in Sales, Cost and Profit."));
   }
 
+  addChart(output, from, to);
   addTables(output, from, to);
 }
 
@@ -684,7 +871,10 @@ $("reportCsv").addEventListener("click", () => {
   if (summaryRows.length < 2) return alert("No report data.");
   saveCsv(summaryRows, "naturebay-report");
 });
-$("printButton").addEventListener("click", () => window.print());
+$("printButton").addEventListener("click", () => {
+  document.body.classList.remove("quote");
+  window.print();
+});
 $("search").addEventListener("input", render);
 $("filter").addEventListener("change", render);
 $("refreshButton").addEventListener("click", load);
