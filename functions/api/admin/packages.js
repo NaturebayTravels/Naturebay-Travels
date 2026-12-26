@@ -68,7 +68,8 @@ async function isAdmin(request, env) {
 
 const LIMITS = {
   destination: 100, name: 150, duration: 60, vehicle: 100,
-  hotels: 3000, itinerary: 15000, inclusions: 4000, exclusions: 4000, notes: 3000
+  hotels: 3000, itinerary: 15000, inclusions: 4000, exclusions: 4000, notes: 3000,
+  dmc_price: 20, price_basis: 10, price_table: 4000
 };
 const KEYS = Object.keys(LIMITS);
 
@@ -77,6 +78,15 @@ async function ensureTable(db) {
     "CREATE TABLE IF NOT EXISTS packages (id INTEGER PRIMARY KEY AUTOINCREMENT, " +
     KEYS.map(key => key + " TEXT").join(", ") + ", updated_at TEXT DEFAULT CURRENT_TIMESTAMP)"
   ).run();
+
+  const info = await db.prepare("PRAGMA table_info(packages)").all();
+  const names = info.results.map(column => column.name);
+
+  for (const key of KEYS) {
+    if (!names.includes(key)) {
+      await db.prepare("ALTER TABLE packages ADD COLUMN " + key + " TEXT").run();
+    }
+  }
 }
 
 export async function onRequestGet({ request, env }) {
