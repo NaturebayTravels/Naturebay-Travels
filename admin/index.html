@@ -536,12 +536,19 @@ function quoteForm(e) {
   pickerLabel.appendChild(picker);
   form.appendChild(pickerLabel);
   const inputs = {};
+  const chart = el("div", undefined, "history");
   picker.addEventListener("change", () => {
     const p = packages.find(x => String(x.id) === picker.value);
     if (!p || !confirm("Replace itinerary, hotel, vehicle, inclusions and exclusions with this package?")) return;
     inputs.itinerary.value = p.itinerary || "";
     inputs.hotel.value = p.hotels || "";
     ["vehicle", "inclusions", "exclusions"].forEach(k => { inputs[k].value = p[k] || ""; });
+    if (p.dmc_price) {
+      inputs.cost.value = p.dmc_price;
+      inputs.costType.value = p.price_basis || "total";
+    }
+    chart.textContent = p.price_table ? "DMC price chart:\n" + p.price_table : "";
+    inputs.cost.dispatchEvent(new Event("input", { bubbles: true }));
     try {
       localStorage.setItem(key, JSON.stringify(Object.fromEntries(new FormData(form))));
     } catch (error) {}
@@ -595,6 +602,7 @@ function quoteForm(e) {
   show.value = draft.showPerPerson || "No";
   const result = el("div", undefined, "history");
   calc.appendChild(result);
+  calc.appendChild(chart);
 
   const totals = () => {
     const count = Number(persons.value) || 0;
@@ -1021,8 +1029,10 @@ function renderExpenses(rows) {
 
 const PKG_FIELDS = [
   ["destination", "Destination"], ["name", "Package Name"], ["duration", "Duration"],
-  ["vehicle", "Vehicle"], ["hotels", "Hotels", 6], ["itinerary", "Day-wise Itinerary", 12],
-  ["inclusions", "Inclusions", 5], ["exclusions", "Exclusions", 5], ["notes", "Private Notes (not in quotation)", 3]
+  ["vehicle", "Vehicle"], ["hotels", "Hotels"], ["itinerary", "Day-wise Itinerary", 12],
+  ["inclusions", "Inclusions", 5], ["exclusions", "Exclusions", 5], ["notes", "Private Notes (not in quotation)", 3],
+  ["dmc_price", "DMC Price (₹), numbers only"], ["price_basis", "This price is"],
+  ["price_table", "DMC price chart (only you see this)", 5]
 ];
 let packages = [];
 let pkgId = 0;
@@ -1080,11 +1090,12 @@ function loadScript(src) {
 // The file is read on this phone; it is not uploaded to any server.
 async function readDmcFile(file) {
   if (file.size > 10 * 1024 * 1024) throw new Error("File is larger than 10 MB.");
+  fileTables = [];
   const buffer = await file.arrayBuffer();
 
   if (/\.docx$/i.test(file.name)) {
     await loadScript("https://cdnjs.cloudflare.com/ajax/libs/mammoth/1.8.0/mammoth.browser.min.js");
-    return (await mammoth.extractRawText({ arrayBuffer: buffer })).value.replace(/\n\n/g, "\n");
+    return readHtml((await mammoth.convertToHtml({ arrayBuffer: buffer })).value);
   }
 
   if (!/\.pdf$/i.test(file.name)) throw new Error("Choose a .docx or .pdf file.");
@@ -1160,18 +1171,49 @@ function printPackage(p) {
 
 function buildPackageForm() {
   const form = $("pkgForm");
+  let priceBox = null;
+
   PKG_FIELDS.forEach(([name, label, rows]) => {
-    const input = el(rows ? "textarea" : "input");
-    if (rows) input.rows = rows;
-    input.id = "pkg_" + name;
+    if (name === "hotels") {
+      pkgInputs[name] = hotelRows(form);
+      return;
+    }
+
+    let input;
+    if (name === "price_basis") {
+      input = el("select");
+      [["total", "Total for the group"], ["person", "Per person"]].forEach(([value, text]) => {
+        const option = el("option", text);
+        option.value = value;
+        input.appendChild(option);
+      });
+    } else {
+      input = el(rows ? "textarea" : "input");
+      if (rows) input.rows = rows;
+    }
+    if (name === "dmc_price") {
+      input.type = "number";
+      input.min = "0";
+      input.step = "0.01";
+      priceBox = el("div", undefined, "box yellow");
+      priceBox.appendChild(el("div", "💰 DMC Price (never shown to customer)", "box-title"));
+      form.appendChild(priceBox);
+    }
     const wrap = el("label", label);
     wrap.appendChild(input);
-    form.appendChild(wrap);
+    (priceBox || form).appendChild(wrap);
+    pkgInputs[name] = input;
   });
   const save = el("button", "💾 Save Itinerary", "primary full");
   save.type = "submit";
   form.appendChild(save);
-  actionButton(form, "Clear / New", "", () => fillPackage({}));
+  actionButton(form, "Clear / New", "", () => {
+    hotelOptions = null;
+    fileTables = [];
+    showHotelOptions();
+    fillPackage({});
+    $("pkgPaste").value = "";
+  });
 
   form.addEventListener("submit", async event => {
     event.preventDefault();
@@ -1194,16 +1236,156 @@ function buildPackageForm() {
 
 const pkgInputs = {};
 function inputsOf(name) {
-  if (!pkgInputs[name]) {
-    const index = PKG_FIELDS.findIndex(f => f[0] === name);
-    pkgInputs[name] = $("pkgForm").children[index].children[0];
-  }
   return pkgInputs[name];
+}
+
+let hotelOptions = null;
+let showHotelOptions = () => {};
+
+// Hotel rows are saved as one line each: Place | Nights | Hotel
+function hotelRows(parent) {
+  const box = el("div", undefined, "box blue");
+  box.appendChild(el("div", "🏨 Hotels", "box-title"));
+  const category = el("select");
+  const categoryLabel = el("label", "Hotel Category from file");
+  categoryLabel.appendChild(category);
+  const list = el("div");
+  let rows = [];
+
+  const addRow = (place = "", nights = "", hotel = "") => {
+    const row = el("div", undefined, "box grey");
+    const fields = [["Place", place], ["Nights", nights], ["Hotel Name", hotel]].map(([label, value]) => {
+      const input = el("input");
+      input.value = value;
+      const wrap = el("label", label);
+      wrap.appendChild(input);
+      row.appendChild(wrap);
+      return input;
+    });
+    const entry = { row, fields };
+    actionButton(row, "Remove Hotel", "danger", () => {
+      rows = rows.filter(item => item !== entry);
+      row.remove();
+    });
+    rows.push(entry);
+    list.appendChild(row);
+  };
+
+  const setValue = text => {
+    rows = [];
+    list.textContent = "";
+    String(text || "").split("\n").filter(line => line.trim()).forEach(line => {
+      const parts = line.split("|").map(part => part.trim());
+      if (parts.length >= 3) addRow(parts[0], parts[1], parts.slice(2).join(" | "));
+      else addRow("", "", line.trim());
+    });
+  };
+
+  const fromOptions = () => {
+    setValue(hotelOptions.rows.map(r => [r.place, r.nights, r.hotels[category.value] || ""].join(" | ")).join("\n"));
+  };
+
+  showHotelOptions = () => {
+    category.textContent = "";
+    categoryLabel.classList.toggle("hidden", !hotelOptions);
+    if (!hotelOptions) return;
+    hotelOptions.categories.forEach(name => category.appendChild(el("option", name)));
+    category.value = hotelOptions.categories[0];
+    fromOptions();
+  };
+  category.addEventListener("change", fromOptions);
+  categoryLabel.classList.add("hidden");
+
+  box.appendChild(categoryLabel);
+  box.appendChild(list);
+  actionButton(box, "➕ Add Hotel", "", () => addRow());
+  parent.appendChild(box);
+
+  return {
+    set value(text) { setValue(text); },
+    get value() {
+      return rows.map(({ fields }) => fields.map(f => f.value.replace(/\|/g, "/").trim()))
+        .filter(values => values.some(Boolean))
+        .map(values => values.join(" | ")).join("\n");
+    }
+  };
+}
+
+// Word files keep hotels, prices and inclusions in tables.
+function readTables(tables) {
+  const found = { hotels: null, priceTable: [], inclusions: [], exclusions: [], policies: [] };
+  const nightsText = n => /^\d+$/.test(n) ? n + (n === "1" ? " Night" : " Nights") : n;
+  const flat = cell => cell.replace(/\s+/g, " ").trim();
+
+  tables.forEach(table => {
+    if (!table.length) return;
+    const head = table[0].map(flat);
+    const all = head.join(" ");
+    const placeAt = head.findIndex(h => /destination|city|place/i.test(h));
+    const hotelColumns = head.map((h, i) => /hotel|standard|deluxe|luxury/i.test(h) ? i : -1).filter(i => i >= 0);
+
+    if (placeAt >= 0 && /hotel/i.test(all) && hotelColumns.length) {
+      const nightAt = head.findIndex(h => /night/i.test(h));
+      found.hotels = {
+        categories: hotelColumns.map(i => head[i]),
+        rows: table.slice(1).filter(row => flat(row[placeAt] || "")).map(row => ({
+          place: flat(row[placeAt]),
+          nights: nightAt < 0 ? "" : nightsText(flat(row[nightAt] || "")),
+          hotels: Object.fromEntries(hotelColumns.map(i => [head[i], flat(row[i] || "")]))
+        }))
+      };
+    } else if (/inclusion|exclusion/i.test(all)) {
+      head.forEach((h, column) => {
+        const target = /inclusion/i.test(h) ? found.inclusions : /exclusion/i.test(h) ? found.exclusions : null;
+        if (target) table.slice(1).forEach(row => {
+          if (row[column]) target.push(row[column].trim());
+        });
+      });
+    } else if (/cost|price|rate|tariff/i.test(head[0])) {
+      table.forEach(row => found.priceTable.push(row.map(flat).join(" | ")));
+    } else if (/policy/i.test(all)) {
+      table.forEach(row => found.policies.push(row.join("\n").trim()));
+    }
+  });
+  return found;
+}
+
+// Finds one group price such as "Total Price (INR): 1,02,500".
+function findDmcPrice(text) {
+  const match = text.match(/Total (?:Package )?(?:Price|Cost)[^\n\d]*([\d,]{4,})/i);
+  return match ? match[1].replace(/,/g, "") : "";
+}
+
+// "1st Night at Gangtok" + next line becomes "Gangtok | 1 Night | Hotel".
+function tidyHotels(text) {
+  const lines = String(text || "").split("\n");
+  const rows = [];
+  lines.forEach((line, i) => {
+    const stay = line.match(/^(.*?(?:st|nd|rd|th))\s+Nights?\s+at\s+(.+)$/i);
+    if (!stay) return;
+    const count = stay[1].split(",").length;
+    rows.push([stay[2].trim(), count + (count === 1 ? " Night" : " Nights"), (lines[i + 1] || "").trim()].join(" | "));
+  });
+  return rows.length ? rows.join("\n") : text;
+}
+
+// Keeps line breaks and tables from the Word file.
+let fileTables = [];
+function readHtml(html) {
+  const doc = new DOMParser().parseFromString(html, "text/html");
+  doc.querySelectorAll("br").forEach(node => node.replaceWith("\n"));
+  doc.querySelectorAll("li").forEach(node => node.prepend("• "));
+  doc.querySelectorAll("p, li, h1, h2, h3, h4, h5, h6, tr").forEach(node => node.append("\n"));
+  fileTables = [...doc.querySelectorAll("table")].map(table =>
+    [...table.rows].map(row => [...row.cells].map(cell => cell.textContent.replace(/\n{2,}/g, "\n").trim())));
+  return doc.body.textContent.replace(/\n{2,}/g, "\n");
 }
 
 function fillPackage(data) {
   pkgId = data.id || 0;
+  if (!data.hotels) hotelOptions = null;
   PKG_FIELDS.forEach(([name]) => { inputsOf(name).value = data[name] || ""; });
+  if (!data.price_basis) inputsOf("price_basis").value = "total";
 }
 
 async function loadPackages() {
@@ -1225,9 +1407,13 @@ function renderPackages() {
     box.appendChild(el("div", [p.duration, p.vehicle].filter(Boolean).join(" | ")));
     const actions = el("div", undefined, "actions");
     const edit = (data) => {
+      hotelOptions = null;
+      fileTables = [];
+      showHotelOptions();
       fillPackage(data);
       window.scrollTo(0, 0);
     };
+    if (p.dmc_price) box.appendChild(el("div", "DMC: " + money(p.dmc_price) + (p.price_basis === "person" ? " per person" : " total")));
     actionButton(actions, "⬇️ PDF", "primary", () => printPackage(p));
     actionButton(actions, "✏️ Edit", "", () => edit(p));
     actionButton(actions, "📄 Copy", "", () => edit({ ...p, id: 0, name: p.name + " (copy)" }));
@@ -1564,8 +1750,19 @@ $("pkgSearch").addEventListener("input", renderPackages);
 $("pkgSplit").addEventListener("click", () => {
   if (!$("pkgPaste").value.trim()) return alert("Paste the quotation first.");
   let parsed = parseDmc($("pkgPaste").value);
-  if (!parsed.itinerary) parsed = parseDayFormat($("pkgPaste").value) || parsed;
+  const text = $("pkgPaste").value;
+  if (!parsed.itinerary) parsed = parseDayFormat(text) || parsed;
+  const found = readTables(fileTables);
+  parsed.hotels = tidyHotels(parsed.hotels);
+  if (found.inclusions.length) parsed.inclusions = found.inclusions.join("\n");
+  if (found.exclusions.length) parsed.exclusions = found.exclusions.join("\n");
+  if (found.policies.length) parsed.notes = found.policies.join("\n");
+  parsed.price_table = found.priceTable.join("\n");
+  parsed.dmc_price = findDmcPrice(text);
+  parsed.price_basis = "total";
+  hotelOptions = found.hotels;
   fillPackage({ ...parsed, id: pkgId, name: inputsOf("name").value || [parsed.destination, parsed.duration].filter(Boolean).join(" - ") });
+  showHotelOptions();
 });
 $("pkgFile").addEventListener("change", async () => {
   const file = $("pkgFile").files[0];
