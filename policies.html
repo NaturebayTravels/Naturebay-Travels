@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Policies | NATUREBAY TRAVELS</title>
+<style>
+body{margin:0;font-family:Arial,sans-serif;background:#f7f8fb;color:#25364a;line-height:1.7}
+header{background:#102d50;padding:16px 6%}
+header a{color:#d6b36d;text-decoration:none;font-weight:800}
+main{max-width:760px;margin:auto;padding:20px 16px}
+section{background:#fff;border-radius:10px;padding:14px 18px;margin-bottom:12px}
+h2{font-size:18px;color:#102d50;margin:0 0 6px}
+p{white-space:pre-line;margin:0}
+button{padding:9px 16px;margin:0 6px 14px 0;border:1px solid #102d50;border-radius:20px;background:#fff}
+</style>
+</head>
+<body>
+<header><a href="/">← NATUREBAY TRAVELS</a></header>
+<main>
+<h1>Our Policies</h1>
+<button id="en">English</button><button id="bn">বাংলা</button>
+<div id="list">Loading...</div>
+</main>
+<script>
+let policies = [];
+const list = document.getElementById("list");
+const NAMES = { domestic: " (Domestic)", international: " (International)" };
+
+function show(lang) {
+  list.textContent = policies.length ? "" : "Policies will be published soon. Please contact us.";
+  policies.forEach(p => {
+    const section = document.createElement("section");
+    const title = document.createElement("h2");
+    const body = document.createElement("p");
+    title.textContent = p["title_" + lang];
+    body.textContent = p["body_" + lang];
+    section.append(title, body);
+    list.appendChild(section);
+  });
+}
+
+document.getElementById("en").onclick = () => show("en");
+document.getElementById("bn").onclick = () => show("bn");
+fetch("/api/policies").then(r => r.json()).then(data => {
+  policies = data.policies || [];
+  show("en");
+}).catch(() => { list.textContent = "Unable to load policies. Please try again."; });
+</script>
+</body>
+</html>
