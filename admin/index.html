@@ -181,7 +181,8 @@ main{padding-bottom:90px}
 <div class="page hidden" data-page="packages">
 <h3>🗺️ Itineraries</h3>
 <div class="card">
-<label>Paste DMC quotation here<textarea id="pkgPaste" rows="6"></textarea></label>
+<label>Upload DMC file (Word .docx or PDF)<input type="file" id="pkgFile" accept=".docx,.pdf"></label>
+<label>Or paste DMC quotation here<textarea id="pkgPaste" rows="6"></textarea></label>
 <button id="pkgSplit" type="button" class="primary full">✨ Fill the boxes below</button>
 </div>
 <form id="pkgForm" class="card"></form>
@@ -508,7 +509,6 @@ const QUOTE_FIELDS = [
   ["hotel", "Hotel and Room", ""],
   ["inclusions", "Inclusions", ""],
   ["exclusions", "Exclusions", ""],
-  ["price", "Total Price (Rs)", ""],
   ["payment", "Advance and Payment Terms", ""],
   ["cancellation", "Cancellation Policy", ""],
   ["validity", "Price Valid Until", ""]
@@ -560,6 +560,68 @@ function quoteForm(e) {
     form.appendChild(wrap);
   });
 
+  // Price calculator. DMC cost is only for the admin and never goes into the PDF.
+  const calc = el("div", undefined, "box yellow");
+  calc.appendChild(el("div", "Price Calculator", "box-title"));
+  const add = (label, name, node, value) => {
+    node.name = name;
+    node.value = value;
+    const wrap = el("label", label);
+    wrap.appendChild(node);
+    calc.appendChild(wrap);
+    inputs[name] = node;
+    return node;
+  };
+  const number = () => {
+    const input = el("input");
+    input.type = "number";
+    input.min = "0";
+    input.step = "0.01";
+    return input;
+  };
+  const persons = add("Persons (for per person price)", "persons", number(),
+    draft.persons || (e.adults || 0) + (e.children || 0));
+  const costType = el("select");
+  [["total", "Total for the group"], ["person", "Per person"]].forEach(([value, text]) => {
+    const option = el("option", text);
+    option.value = value;
+    costType.appendChild(option);
+  });
+  add("DMC price is", "costType", costType, "total");
+  const cost = add("DMC Cost (₹) - only you see this", "cost", number(), e.cost_price ?? "");
+  const selling = add("Your Selling Price, total (₹)", "selling", number(), e.selling_price ?? draft.selling ?? "");
+  const show = add("Per person price in customer PDF", "showPerPerson", el("select"), "");
+  ["No", "Yes"].forEach(text => show.appendChild(el("option", text)));
+  show.value = draft.showPerPerson || "No";
+  const result = el("div", undefined, "history");
+  calc.appendChild(result);
+
+  const totals = () => {
+    const count = Number(persons.value) || 0;
+    const entered = cost.value === "" ? null : Number(cost.value);
+    const totalCost = entered === null ? null : costType.value === "person" ? entered * count : entered;
+    return { count, totalCost, sell: selling.value === "" ? null : Number(selling.value) };
+  };
+  const calculate = () => {
+    const { count, totalCost, sell } = totals();
+    const each = v => v === null || !count ? "-" : money(v / count);
+    result.textContent = "DMC Cost: " + (totalCost === null ? "-" : money(totalCost)) + " (per person " + each(totalCost) + ")\n" +
+      "Selling: " + (sell === null ? "-" : money(sell)) + " (per person " + each(sell) + ")\n" +
+      "Profit: " + (sell === null || totalCost === null ? "-" : money(sell - totalCost));
+  };
+  calc.addEventListener("input", calculate);
+  calc.addEventListener("change", calculate);
+  calculate();
+
+  actionButton(calc, "💾 Save Price to this Customer", "primary", b => {
+    const { totalCost, sell } = totals();
+    if (totalCost === null || sell === null) return alert("Enter DMC cost and selling price.");
+    if (costType.value === "person" && !totals().count) return alert("Enter the number of persons.");
+    openTab = "quote";
+    act({ action: "update", id: e.id, fields: { cost_price: totalCost, selling_price: sell } }, b);
+  });
+  form.appendChild(calc);
+
   const button = el("button", "Create Quotation PDF", "primary full");
   button.type = "submit";
   form.appendChild(button);
@@ -586,7 +648,11 @@ function printQuote(e, data) {
     ["Date", todayIndia()], ["Customer", e.customer_name], ["Destination", e.destination],
     ["Travel Date", [e.departure_date, e.return_date].filter(Boolean).join(" to ")],
     ["Travellers", e.adults + " Adult, " + e.children + " Child, " + e.infants + " Infant"],
-    ...QUOTE_FIELDS.map(([name, label]) => [label, data[name]])
+    ...QUOTE_FIELDS.map(([name, label]) => [label, data[name]]),
+    // Only the selling price is printed.
+    ["Total Price", data.selling ? money(data.selling) : "On Request"],
+    ["Price Per Person", data.showPerPerson === "Yes" && data.selling && Number(data.persons)
+      ? money(data.selling / data.persons) : ""]
   ].forEach(([label, value]) => {
     if (!value) return;
     const line = el("p", undefined, "history");
@@ -734,6 +800,14 @@ function card(item) {
     actions.appendChild(chat);
   }
 
+  if (!trash && !open) {
+    actionButton(actions, "📄 Quotation", "", () => {
+      openId = item.id;
+      openTab = "quote";
+      render();
+    });
+  }
+
   actionButton(actions, open ? "▲ Close" : "▼ Open", "primary", () => {
     openId = open ? null : item.id;
     openTab = "";
@@ -750,7 +824,7 @@ function card(item) {
   };
   box.appendChild(tools);
   box.appendChild(panel);
-  show(openTab === "payment" && !trash ? paymentPanel(item) : details(item));
+  show(trash || !openTab ? details(item) : openTab === "payment" ? paymentPanel(item) : quoteForm(item));
 
   if (trash) {
     actionButton(tools, "Restore", "primary", b => act({ action: "restore", id: item.id }, b));
@@ -988,6 +1062,102 @@ function parseDmc(text) {
   return out;
 }
 
+// Reader libraries are loaded only when a file is chosen.
+function loadScript(src) {
+  return new Promise((resolve, reject) => {
+    if (document.querySelector('script[src="' + src + '"]')) return resolve();
+    const script = el("script");
+    script.src = src;
+    script.onload = resolve;
+    script.onerror = () => {
+      script.remove();
+      reject(new Error("Could not load the file reader. Check your internet."));
+    };
+    document.body.appendChild(script);
+  });
+}
+
+// The file is read on this phone; it is not uploaded to any server.
+async function readDmcFile(file) {
+  if (file.size > 10 * 1024 * 1024) throw new Error("File is larger than 10 MB.");
+  const buffer = await file.arrayBuffer();
+
+  if (/\.docx$/i.test(file.name)) {
+    await loadScript("https://cdnjs.cloudflare.com/ajax/libs/mammoth/1.8.0/mammoth.browser.min.js");
+    return (await mammoth.extractRawText({ arrayBuffer: buffer })).value.replace(/\n\n/g, "\n");
+  }
+
+  if (!/\.pdf$/i.test(file.name)) throw new Error("Choose a .docx or .pdf file.");
+  const base = "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/";
+  await loadScript(base + "pdf.min.js");
+  pdfjsLib.GlobalWorkerOptions.workerSrc = base + "pdf.worker.min.js";
+  const pdf = await pdfjsLib.getDocument({ data: buffer, isEvalSupported: false }).promise;
+  let text = "";
+
+  for (let n = 1; n <= pdf.numPages; n++) {
+    const content = await (await pdf.getPage(n)).getTextContent();
+    text += content.items.map(item => item.str + (item.hasEOL ? "\n" : "")).join("") + "\n";
+  }
+
+  if (text.trim().length < 50) throw new Error("This PDF looks scanned. Text cannot be read from it yet.");
+  return text;
+}
+
+// For DMC files written as "Day 01 : ..." with a hotel table and price table.
+function parseDayFormat(text) {
+  const lines = text.split(/\r?\n/).map(line => line.replace(/[*_]/g, "").trim()).filter(Boolean);
+  const isFirstDay = line => /^Day\s*0?1\b\s*[:\-]/i.test(line);
+  const starts = lines.map((line, i) => isFirstDay(line) ? i : -1).filter(i => i >= 0);
+  if (!starts.length) return null;
+
+  // The last "Day 01" is the detailed programme.
+  const start = starts[starts.length - 1];
+  const find = (pattern, from) => {
+    const i = lines.findIndex((line, index) => index > from && pattern.test(line));
+    return i < 0 ? lines.length : i;
+  };
+  const end = Math.min(find(/Tour Ends|Hotels? Envisaged|Tour Cost|^Inclusions?\b|TRIP INCLUSIONS/i, start), lines.length);
+  const hotelAt = find(/Hotels? Envisaged/i, start);
+  const costAt = find(/Tour Cost/i, start);
+  const safe = line => !/₹|\/-|Rs\.?\s*\d|INR|@|www\.|https?:|\b\d{10}\b|GST/i.test(line);
+  const nights = text.match(/(\d+)\s*N(?:ights?)?\s*\/\s*(\d+)\s*D(?:ays?)?/i);
+
+  return {
+    destination: (lines[0] || "").replace(/^.*?Days?\s*[–-]\s*/i, "").split(/\s*[–-]\s*Ex/i)[0].slice(0, 100),
+    duration: nights ? nights[1] + " Nights / " + nights[2] + " Days" : "",
+    vehicle: "",
+    hotels: hotelAt < lines.length ? lines.slice(hotelAt + 1, costAt).filter(safe).join("\n").slice(0, 3000) : "",
+    itinerary: lines.slice(start, end).filter(safe)
+      .map(line => /^Day\s*\d+/i.test(line) ? "\n" + line : line).join("\n").trim(),
+    inclusions: "",
+    exclusions: "",
+    // Supplier prices and terms stay private for the admin to read.
+    notes: costAt < lines.length ? lines.slice(costAt).join("\n").slice(0, 3000) : ""
+  };
+}
+
+// Customer copy: no price, no private notes, no supplier details.
+function printPackage(p) {
+  const area = $("quoteArea");
+  area.textContent = "";
+  area.appendChild(el("h2", "NATUREBAY TRAVELS"));
+  area.appendChild(el("div", "Cooch Behar, West Bengal | Naturebaytravels@gmail.com | WhatsApp +91 7797292244"));
+  area.appendChild(el("h3", p.name));
+  [["Destination", p.destination], ["Duration", p.duration], ["Vehicle", p.vehicle],
+    ["Hotels", p.hotels], ["Day-wise Itinerary", p.itinerary],
+    ["Inclusions", p.inclusions], ["Exclusions", p.exclusions], ["Price", "On Request"]
+  ].forEach(([label, value]) => {
+    if (!value) return;
+    area.appendChild(el("h4", label));
+    area.appendChild(el("div", value, "history"));
+  });
+  const title = document.title;
+  document.title = "Naturebay Travels - " + p.name;
+  document.body.classList.add("quote");
+  window.print();
+  setTimeout(() => { document.title = title; }, 2000);
+}
+
 function buildPackageForm() {
   const form = $("pkgForm");
   PKG_FIELDS.forEach(([name, label, rows]) => {
@@ -1058,6 +1228,7 @@ function renderPackages() {
       fillPackage(data);
       window.scrollTo(0, 0);
     };
+    actionButton(actions, "⬇️ PDF", "primary", () => printPackage(p));
     actionButton(actions, "✏️ Edit", "", () => edit(p));
     actionButton(actions, "📄 Copy", "", () => edit({ ...p, id: 0, name: p.name + " (copy)" }));
     actionButton(actions, "🗑️ Delete", "danger", async () => {
@@ -1392,8 +1563,24 @@ buildPackageForm();
 $("pkgSearch").addEventListener("input", renderPackages);
 $("pkgSplit").addEventListener("click", () => {
   if (!$("pkgPaste").value.trim()) return alert("Paste the quotation first.");
-  const parsed = parseDmc($("pkgPaste").value);
+  let parsed = parseDmc($("pkgPaste").value);
+  if (!parsed.itinerary) parsed = parseDayFormat($("pkgPaste").value) || parsed;
   fillPackage({ ...parsed, id: pkgId, name: inputsOf("name").value || [parsed.destination, parsed.duration].filter(Boolean).join(" - ") });
+});
+$("pkgFile").addEventListener("change", async () => {
+  const file = $("pkgFile").files[0];
+  if (!file) return;
+  $("notice").textContent = "Reading file...";
+  try {
+    $("pkgPaste").value = await readDmcFile(file);
+    fillPackage({});
+    $("pkgSplit").click();
+    $("notice").textContent = "File read. Check every box before saving.";
+  } catch (error) {
+    $("notice").textContent = "";
+    alert(error.message);
+  }
+  $("pkgFile").value = "";
 });
 showPage("home");
 STATUSES.forEach(s => $("filter").appendChild(el("option", s)));
