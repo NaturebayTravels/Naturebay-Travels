@@ -197,8 +197,13 @@ main{padding-bottom:90px}
 <button id="csvButton">⬇️ Download CSV</button>
 <button id="backupButton">💾 Full Backup</button>
 <button id="activityButton">🕘 Activity History</button>
+<button id="policyButton">📜 Policy Manager</button>
 </div>
 <div id="activity" class="card no-print hidden"></div>
+<div id="policyPanel" class="hidden">
+<form id="policyForm" class="card"></form>
+<div id="policyList"></div>
+</div>
 </div>
 </main>
 <nav class="nav no-print">
@@ -630,6 +635,23 @@ function quoteForm(e) {
   });
   form.appendChild(calc);
 
+  const choose = (label, name, options, value) => {
+    const select = el("select");
+    options.forEach(([v, text]) => {
+      const option = el("option", text);
+      option.value = v;
+      select.appendChild(option);
+    });
+    select.name = name;
+    select.value = value;
+    const wrap = el("label", label);
+    wrap.appendChild(select);
+    form.appendChild(wrap);
+  };
+  choose("Policy type", "policyScope", [["domestic", "Domestic"], ["international", "International"]],
+    e.tour_type === "International" ? "international" : "domestic");
+  choose("Policy language in PDF", "policyLang", [["en", "English"], ["bn", "বাংলা"], ["none", "No policies"]], "en");
+
   const button = el("button", "Create Quotation PDF", "primary full");
   button.type = "submit";
   form.appendChild(button);
@@ -646,7 +668,19 @@ function quoteForm(e) {
   return form;
 }
 
-function printQuote(e, data) {
+async function printQuote(e, data) {
+  const lang = data.policyLang;
+  let terms = [];
+  if (lang !== "none") {
+    try {
+      const result = await request("/api/admin/policies");
+      terms = result.policies.filter(x => x.live).map(x => JSON.parse(x.live))
+        .filter(x => x.scope === "all" || x.scope === data.policyScope);
+    } catch (error) {
+      return alert("Policies could not be loaded, so the PDF was not made. Try again.");
+    }
+    if (!terms.length && !confirm("No published policy yet. Make the PDF without policies?")) return;
+  }
   const area = $("quoteArea");
   area.textContent = "";
   area.appendChild(el("h2", "NATUREBAY TRAVELS"));
@@ -667,6 +701,10 @@ function printQuote(e, data) {
     line.appendChild(el("b", label + ": "));
     line.appendChild(el("span", value));
     area.appendChild(line);
+  });
+  terms.forEach(x => {
+    area.appendChild(el("h4", x["title_" + lang]));
+    area.appendChild(el("p", x["body_" + lang], "history"));
   });
   document.body.classList.add("quote");
   window.print();
@@ -1432,6 +1470,97 @@ function renderPackages() {
   });
 }
 
+let policies = [];
+let policyId = 0;
+const policyInputs = {};
+
+async function loadPolicies() {
+  const result = await request("/api/admin/policies");
+  policies = result.policies;
+  const list = $("policyList");
+  list.textContent = "";
+
+  policies.forEach(item => {
+    const box = el("div", undefined, "card stripe-" + (item.live ? "green" : "orange"));
+    box.appendChild(el("strong", item.title_en + (item.scope === "all" ? "" : " | " + item.scope)));
+    const live = item.live ? JSON.parse(item.live) : null;
+    const changed = live && ["title_en", "title_bn", "body_en", "body_bn", "scope"].some(k => live[k] !== item[k]);
+    box.appendChild(el("div", live
+      ? "Published v" + live.version + (changed ? " (draft changes not published)" : "")
+      : "Draft: not shown to customers"));
+    const actions = el("div", undefined, "actions");
+    actionButton(actions, "✏️ Edit", "primary", () => {
+      fillPolicy(item);
+      $("policyForm").scrollIntoView();
+    });
+    if (live) actionButton(actions, "Unpublish", "", () => policyAction({ action: "unpublish", id: item.id }));
+    actionButton(actions, "Delete", "danger", () => {
+      if (confirm("Delete policy: " + item.title_en + "?")) policyAction({ action: "delete", id: item.id });
+    });
+    result.versions.filter(v => v.policy_id === item.id && v.version !== live?.version).slice(0, 5).forEach(v => {
+      actionButton(actions, "Load old v" + v.version, "", () => {
+        fillPolicy({ ...JSON.parse(v.content), id: item.id });
+        $("policyForm").scrollIntoView();
+      });
+    });
+    box.appendChild(actions);
+    list.appendChild(box);
+  });
+}
+
+async function policyAction(body) {
+  try {
+    await request("/api/admin/policies", body);
+    if (body.action !== "unpublish") fillPolicy({});
+    await loadPolicies();
+    $("notice").textContent = "Policy updated.";
+    return true;
+  } catch (error) {
+    alert(error.message);
+    return false;
+  }
+}
+
+function fillPolicy(data) {
+  policyId = data.id || 0;
+  Object.entries(policyInputs).forEach(([name, input]) => {
+    input.value = data[name] || (name === "scope" ? "all" : "");
+  });
+}
+
+function buildPolicyForm() {
+  const form = $("policyForm");
+  [["scope", "Applies to"], ["title_en", "Title (English)"], ["body_en", "Policy (English)", 6],
+    ["title_bn", "Title (বাংলা)"], ["body_bn", "Policy (বাংলা)", 6]].forEach(([name, label, rows]) => {
+    const input = el(name === "scope" ? "select" : rows ? "textarea" : "input");
+    if (rows) input.rows = rows;
+    if (name === "scope") {
+      ["all", "domestic", "international"].forEach(v => input.appendChild(el("option", v)));
+    }
+    const wrap = el("label", label);
+    wrap.appendChild(input);
+    form.appendChild(wrap);
+    policyInputs[name] = input;
+  });
+
+  const save = async (action, button) => {
+    button.disabled = true;
+    const body = { action, id: policyId };
+    Object.entries(policyInputs).forEach(([name, input]) => { body[name] = input.value; });
+    await policyAction(body);
+    button.disabled = false;
+  };
+  const actions = el("div", undefined, "actions");
+  actionButton(actions, "Save Draft", "", b => save("save", b));
+  actionButton(actions, "✅ Publish", "primary", b => {
+    if (confirm("Publish this policy to the website and quotations?")) save("publish", b);
+  });
+  actionButton(actions, "New / Clear", "", () => fillPolicy({}));
+  form.appendChild(actions);
+  form.addEventListener("submit", event => event.preventDefault());
+  fillPolicy({});
+}
+
 function showPage(name) {
   document.querySelectorAll(".page").forEach(p => p.classList.toggle("hidden", p.dataset.page !== name));
   document.querySelectorAll("[data-tab]").forEach(b => b.classList.toggle("active", b.dataset.tab === name));
@@ -1778,6 +1907,14 @@ $("pkgFile").addEventListener("change", async () => {
     alert(error.message);
   }
   $("pkgFile").value = "";
+});
+buildPolicyForm();
+$("policyButton").addEventListener("click", async () => {
+  const panel = $("policyPanel");
+  panel.classList.toggle("hidden");
+  if (!panel.classList.contains("hidden")) {
+    await loadPolicies().catch(error => alert(error.message));
+  }
 });
 showPage("home");
 STATUSES.forEach(s => $("filter").appendChild(el("option", s)));
