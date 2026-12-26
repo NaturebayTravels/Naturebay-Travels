@@ -178,6 +178,17 @@ main{padding-bottom:90px}
 </div>
 </div>
 
+<div class="page hidden" data-page="packages">
+<h3>🗺️ Itineraries</h3>
+<div class="card">
+<label>Paste DMC quotation here<textarea id="pkgPaste" rows="6"></textarea></label>
+<button id="pkgSplit" type="button" class="primary full">✨ Fill the boxes below</button>
+</div>
+<form id="pkgForm" class="card"></form>
+<input id="pkgSearch" type="search" placeholder="🔍 Destination or package name">
+<div id="pkgList"></div>
+</div>
+
 <div class="page hidden" data-page="more">
 <h3>⚙️ More</h3>
 <div class="menu">
@@ -192,6 +203,7 @@ main{padding-bottom:90px}
 <nav class="nav no-print">
 <button data-tab="home">🏠<br>Home</button>
 <button data-tab="customers">👥<br>Customers</button>
+<button data-tab="packages">🗺️<br>Packages</button>
 <button data-tab="finance">💰<br>Finance</button>
 <button data-tab="more">⚙️<br>More</button>
 </nav>
@@ -271,7 +283,10 @@ async function load() {
   try {
     const result = await request("/api/admin/enquiries" + (trash ? "?trash=1" : ""));
     enquiries = result.enquiries;
-    if (!trash) await loadExpenses();
+    if (!trash) {
+      await loadExpenses();
+      await loadPackages().catch(() => { packages = []; });
+    }
 
     $("notice").textContent = "";
     $("reportBox").classList.toggle("hidden", trash);
@@ -488,6 +503,7 @@ function whatsappPanel(e) {
 }
 
 const QUOTE_FIELDS = [
+  ["vehicle", "Vehicle", ""],
   ["itinerary", "Day-wise Itinerary", "Day 1: \nDay 2: "],
   ["hotel", "Hotel and Room", ""],
   ["inclusions", "Inclusions", ""],
@@ -507,6 +523,30 @@ function quoteForm(e) {
     draft = JSON.parse(localStorage.getItem(key)) || {};
   } catch (error) {}
 
+  const picker = el("select");
+  const first = el("option", packages.length ? "Choose a saved itinerary" : "No saved itinerary yet");
+  first.value = "";
+  picker.appendChild(first);
+  packages.forEach(p => {
+    const option = el("option", [p.destination, p.name, p.duration].filter(Boolean).join(" | "));
+    option.value = p.id;
+    picker.appendChild(option);
+  });
+  const pickerLabel = el("label", "Saved Itinerary");
+  pickerLabel.appendChild(picker);
+  form.appendChild(pickerLabel);
+  const inputs = {};
+  picker.addEventListener("change", () => {
+    const p = packages.find(x => String(x.id) === picker.value);
+    if (!p || !confirm("Replace itinerary, hotel, vehicle, inclusions and exclusions with this package?")) return;
+    inputs.itinerary.value = p.itinerary || "";
+    inputs.hotel.value = p.hotels || "";
+    ["vehicle", "inclusions", "exclusions"].forEach(k => { inputs[k].value = p[k] || ""; });
+    try {
+      localStorage.setItem(key, JSON.stringify(Object.fromEntries(new FormData(form))));
+    } catch (error) {}
+  });
+
   QUOTE_FIELDS.forEach(([name, label, hint]) => {
     const wrap = el("label", label);
     const input = el("textarea");
@@ -515,6 +555,7 @@ function quoteForm(e) {
     input.placeholder = hint;
     input.value = draft[name] ?? (name === "price" && e.selling_price != null ? e.selling_price :
       name === "hotel" ? [e.rooms + " room(s)", e.room_category].filter(Boolean).join(", ") : "");
+    inputs[name] = input;
     wrap.appendChild(input);
     form.appendChild(wrap);
   });
@@ -904,6 +945,136 @@ function renderExpenses(rows) {
   });
 }
 
+const PKG_FIELDS = [
+  ["destination", "Destination"], ["name", "Package Name"], ["duration", "Duration"],
+  ["vehicle", "Vehicle"], ["hotels", "Hotels", 6], ["itinerary", "Day-wise Itinerary", 12],
+  ["inclusions", "Inclusions", 5], ["exclusions", "Exclusions", 5], ["notes", "Private Notes (not in quotation)", 3]
+];
+let packages = [];
+let pkgId = 0;
+
+// Splits a pasted DMC quotation and leaves out prices, dates, links and tax lines.
+function parseDmc(text) {
+  const out = { destination: "", duration: "", vehicle: "", hotels: [], itinerary: [], inclusions: [], exclusions: [] };
+  const nights = text.match(/(\d+)\s*Nights?\s*,?\s*(\d+)\s*Days?/i);
+  if (nights) out.duration = nights[1] + " Nights / " + nights[2] + " Days";
+  const vehicle = text.match(/\(\s*(\d+\s*-\s*[^)]+?)\s*\)/);
+  if (vehicle) out.vehicle = vehicle[1];
+
+  let section = "";
+  text.split(/\r?\n/).forEach(raw => {
+    let line = raw.replace(/[*_]/g, "").replace(/[\p{Extended_Pictographic}\uFE0F]/gu, "")
+      .replace(/\(\s*(?:Rs\.?|INR|₹)?\s*[\d,]+\s*\/-\s*\)/gi, "").trim();
+    if (!line || /^-{3,}$/.test(line)) return;
+
+    const trip = line.match(/^(.+?)\s+Trip$/i);
+    if (trip && !out.destination) out.destination = trip[1];
+    if (/^Hotels$/i.test(line)) section = "hotels";
+    else if (/^Transport(ation)?$/i.test(line)) section = "transport";
+    else if (/^Inclusions$/i.test(line)) section = "inclusions";
+    else if (/^Exclusions$/i.test(line)) section = "exclusions";
+    else if (/^Day[ -]?Wise Itinerary$/i.test(line)) section = "itinerary";
+    else if (/^NOTE\b/i.test(line) || /full quote|https?:/i.test(line)) section = "";
+    else if (out[section] && Array.isArray(out[section])) {
+      if (/INR|₹|Rs\.?\s*\d|\/-|Total Price|GST|Tax|Check-?in|Check-?out/i.test(line)) return;
+      const day = line.match(/^(\d+)(st|nd|rd|th) Day\b/i);
+      if (day) line = (out.itinerary.length ? "\n" : "") + "Day " + day[1];
+      line = line.replace(/\s*\(\d+\s*Pax\)/gi, "").replace(/•\s*\d+\s+(?=.*Room)/, "• ");
+      out[section].push(line);
+    }
+  });
+
+  ["hotels", "itinerary", "inclusions", "exclusions"].forEach(k => { out[k] = out[k].join("\n"); });
+  return out;
+}
+
+function buildPackageForm() {
+  const form = $("pkgForm");
+  PKG_FIELDS.forEach(([name, label, rows]) => {
+    const input = el(rows ? "textarea" : "input");
+    if (rows) input.rows = rows;
+    input.id = "pkg_" + name;
+    const wrap = el("label", label);
+    wrap.appendChild(input);
+    form.appendChild(wrap);
+  });
+  const save = el("button", "💾 Save Itinerary", "primary full");
+  save.type = "submit";
+  form.appendChild(save);
+  actionButton(form, "Clear / New", "", () => fillPackage({}));
+
+  form.addEventListener("submit", async event => {
+    event.preventDefault();
+    if (save.disabled) return;
+    const body = { action: "save", id: pkgId };
+    PKG_FIELDS.forEach(([name]) => { body[name] = inputsOf(name).value; });
+    save.disabled = true;
+    try {
+      await request("/api/admin/packages", body);
+      fillPackage({});
+      $("pkgPaste").value = "";
+      await loadPackages();
+      alert("Itinerary saved.");
+    } catch (error) {
+      alert(error.message);
+    }
+    save.disabled = false;
+  });
+}
+
+const pkgInputs = {};
+function inputsOf(name) {
+  if (!pkgInputs[name]) {
+    const index = PKG_FIELDS.findIndex(f => f[0] === name);
+    pkgInputs[name] = $("pkgForm").children[index].children[0];
+  }
+  return pkgInputs[name];
+}
+
+function fillPackage(data) {
+  pkgId = data.id || 0;
+  PKG_FIELDS.forEach(([name]) => { inputsOf(name).value = data[name] || ""; });
+}
+
+async function loadPackages() {
+  const result = await request("/api/admin/packages");
+  packages = result.packages;
+  renderPackages();
+}
+
+function renderPackages() {
+  const text = $("pkgSearch").value.trim().toLowerCase();
+  const list = $("pkgList");
+  list.textContent = "";
+  const rows = packages.filter(p => (p.destination + " " + p.name).toLowerCase().includes(text));
+  if (!rows.length) list.appendChild(el("div", "No saved itinerary.", "card"));
+
+  rows.forEach(p => {
+    const box = el("div", undefined, "card stripe-purple");
+    box.appendChild(el("strong", p.destination + " | " + p.name));
+    box.appendChild(el("div", [p.duration, p.vehicle].filter(Boolean).join(" | ")));
+    const actions = el("div", undefined, "actions");
+    const edit = (data) => {
+      fillPackage(data);
+      window.scrollTo(0, 0);
+    };
+    actionButton(actions, "✏️ Edit", "", () => edit(p));
+    actionButton(actions, "📄 Copy", "", () => edit({ ...p, id: 0, name: p.name + " (copy)" }));
+    actionButton(actions, "🗑️ Delete", "danger", async () => {
+      if (!confirm("Permanently delete " + p.name + "?")) return;
+      try {
+        await request("/api/admin/packages", { action: "delete", id: p.id });
+        if (pkgId === p.id) fillPackage({});
+        await loadPackages();
+      } catch (error) {
+        alert(error.message);
+      }
+    });
+    box.appendChild(actions);
+    list.appendChild(box);
+  });
+}
+
 function showPage(name) {
   document.querySelectorAll(".page").forEach(p => p.classList.toggle("hidden", p.dataset.page !== name));
   document.querySelectorAll("[data-tab]").forEach(b => b.classList.toggle("active", b.dataset.tab === name));
@@ -1217,6 +1388,13 @@ $("removeCategory").addEventListener("click", () => {
     saveExpense({ action: "remove_category", name }, $("removeCategory"));
   }
 });
+buildPackageForm();
+$("pkgSearch").addEventListener("input", renderPackages);
+$("pkgSplit").addEventListener("click", () => {
+  if (!$("pkgPaste").value.trim()) return alert("Paste the quotation first.");
+  const parsed = parseDmc($("pkgPaste").value);
+  fillPackage({ ...parsed, id: pkgId, name: inputsOf("name").value || [parsed.destination, parsed.duration].filter(Boolean).join(" - ") });
+});
 showPage("home");
 STATUSES.forEach(s => $("filter").appendChild(el("option", s)));
 ["period", "fromDate", "toDate"].forEach(id => $(id).addEventListener("change", renderReport));
@@ -1324,6 +1502,8 @@ $("backupButton").addEventListener("click", async () => {
     await loadExpenses();
     data.expenses = expenses;
     data.expense_categories = categories;
+    await loadPackages();
+    data.packages = packages;
     const link = el("a");
     link.href = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: "application/json" }));
     link.download = "naturebay-full-backup-" + todayIndia() + ".json";
